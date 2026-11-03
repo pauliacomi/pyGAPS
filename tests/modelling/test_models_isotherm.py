@@ -2,6 +2,7 @@
 
 import numpy
 import pytest
+from scipy.integrate import quad
 
 import pygaps.modelling as models
 import pygaps.utilities.exceptions as pgEx
@@ -13,6 +14,17 @@ from .conftest import MODEL_DATA
 FIT_RTOL = 1e-4
 FIT_ATOL = 1e-10
 ANALYTICAL_INVERSES = ['Henry', 'Langmuir', 'DSLangmuir', 'BET', 'GAB', 'Freundlich', 'DA', 'DR', 'Quadratic', 'Toth']
+SPREADING_PRESSURE_MODELS = [name for name in MODEL_DATA if name not in ('Virial', 'FHVST', 'WVST')]
+ANALYTICAL_SPREADING_PRESSURES = [
+    'Henry', 'Langmuir', 'DSLangmuir', 'TSLangmuir', 'BET', 'GAB', 'Freundlich', 'Quadratic', 'TemkinApprox',
+]
+SPREADING_PRESSURE_CASES = [
+    pytest.param(name, {}, id=name) for name in SPREADING_PRESSURE_MODELS
+] + [
+    pytest.param('TemkinApprox', {'tht': -0.5}, id='TemkinApprox-attractive'),
+    pytest.param('TemkinApprox', {'tht': 0.0}, id='TemkinApprox-Langmuir-limit'),
+    pytest.param('TemkinApprox', {'K': 0.0}, id='TemkinApprox-zero-affinity'),
+]
 
 
 def make_fit_case(name):
@@ -128,7 +140,7 @@ class TestIsothermModels:
         for i, load in enumerate(test_values['loading']):
             assert numpy.isclose(model.pressure(load), test_values['pressure'][i], 0.01)
 
-    @pytest.mark.parametrize("m_name", [name for name in MODEL_DATA if name not in ('Virial', 'FHVST', 'WVST')])
+    @pytest.mark.parametrize("m_name", SPREADING_PRESSURE_MODELS)
     def test_models_s_pressure(self, m_name):
         """Test each model's spreading pressure function."""
 
@@ -144,6 +156,43 @@ class TestIsothermModels:
         model = models.get_isotherm_model(m_name)
         with pytest.raises(NotImplementedError):
             model.spreading_pressure(1)
+
+    @pytest.mark.parametrize('m_name, overrides', SPREADING_PRESSURE_CASES)
+    def test_models_s_pressure_integral(self, m_name, overrides):
+        parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
+        model = models.get_isotherm_model(m_name, parameters=parameters)
+        pressure = numpy.geomspace(*FIT_DOMAINS[m_name], 12)
+
+        for p in pressure:
+            expected = quad(lambda x: model.loading(x) / x, 0, p, epsabs=1e-12, epsrel=1e-12)[0]
+            actual = model.spreading_pressure(float(p))
+            assert numpy.isscalar(actual)
+            assert actual == pytest.approx(expected, rel=1e-8, abs=1e-12)
+
+    @pytest.mark.parametrize('m_name, overrides', SPREADING_PRESSURE_CASES)
+    def test_models_s_pressure_derivative(self, m_name, overrides):
+        parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
+        model = models.get_isotherm_model(m_name, parameters=parameters)
+        pressure = numpy.geomspace(*FIT_DOMAINS[m_name], 12)
+        step = 1e-5
+
+        for p in pressure:
+            derivative = (
+                model.spreading_pressure(float(p * numpy.exp(step)))
+                - model.spreading_pressure(float(p * numpy.exp(-step)))
+            ) / (2 * step)
+            assert derivative == pytest.approx(model.loading(p), rel=1e-7, abs=1e-12)
+
+    @pytest.mark.parametrize('m_name', ANALYTICAL_SPREADING_PRESSURES)
+    def test_models_s_pressure_array_and_origin(self, m_name):
+        model = models.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
+        pressure = numpy.concatenate(([0.0], numpy.geomspace(*FIT_DOMAINS[m_name], 12)))
+        expected = numpy.array([model.spreading_pressure(float(p)) for p in pressure])
+        actual = model.spreading_pressure(pressure)
+
+        assert model.spreading_pressure(0.0) == 0.0
+        assert actual.shape == pressure.shape
+        numpy.testing.assert_allclose(actual, expected, rtol=1e-12, atol=0)
 
     @pytest.mark.parametrize("m_name", [key for key in MODEL_DATA])
     def test_models_fit_function(self, m_name):

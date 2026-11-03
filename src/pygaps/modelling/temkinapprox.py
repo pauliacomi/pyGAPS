@@ -112,7 +112,7 @@ class TemkinApprox(IsothermBaseModel):
 
         .. math::
 
-            \pi = n_m \Big( \ln{(1 + K p)} + \frac{\theta (2 K p + 1)}{2(1 + K p)^2}\Big)
+            \pi = n_m \Big( \ln{(1 + K p)} - \frac{\theta (K p)^2}{2(1 + K p)^2}\Big)
 
         Parameters
         ----------
@@ -127,8 +127,8 @@ class TemkinApprox(IsothermBaseModel):
         n_m = self.params["n_m"]
         Kp = self.params["K"] * pressure
         tht = self.params["tht"]
-        one_plus_kp = 1.0 + Kp
-        return n_m * (numpy.log(one_plus_kp) + tht * (2.0 * Kp + 1.0) / (2.0 * one_plus_kp**2))
+        lang_load = Kp / (1.0 + Kp)
+        return n_m * (numpy.log1p(Kp) - 0.5 * tht * lang_load**2)
 
     def initial_guess(self, pressure, loading):
         """
