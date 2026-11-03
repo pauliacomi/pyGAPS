@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -91,16 +92,20 @@ class Langmuir(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Coverage is evaluated in the log domain to avoid overflowing
+        affinity-pressure products.
         """
-        kp = self.params["K"] * pressure
-        return self.params["n_m"] * kp / (1.0 + kp)
+        return _site_loading(pressure, self.params['n_m'], self.params['K'], 1.0)
 
     def pressure(self, loading):
         r"""

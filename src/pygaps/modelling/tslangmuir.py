@@ -1,10 +1,10 @@
 """Triple Site Langmuir isotherm model."""
 
 import numpy
-from scipy import optimize
 
+from pygaps.modelling._model_math import _multisite_pressure
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
 
 
 class TSLangmuir(IsothermBaseModel):
@@ -61,48 +61,51 @@ class TSLangmuir(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Site coverages are evaluated in the log domain to avoid overflowing
+        affinity-pressure products.
         """
-        k1p = self.params["K1"] * pressure
-        k2p = self.params["K2"] * pressure
-        k3p = self.params["K3"] * pressure
-        return self.params["n_m1"] * k1p / (1.0 + k1p) + self.params["n_m2"] * k2p / (1.0 + k2p) + self.params["n_m3"] * k3p / (1.0 + k3p)
+        return sum(
+            _site_loading(pressure, self.params[f'n_m{i}'], self.params[f'K{i}'], 1.0)
+            for i in (1, 2, 3)
+        )
 
     def pressure(self, loading):
         """
         Calculate pressure at specified loading.
 
-        For the TS Langmuir model, the pressure will
-        be computed numerically as no analytical inversion is possible.
+        Invert each loading independently with a bracketed root in log-pressure
+        coordinates, using stable log-coverages and a vacancy residual near
+        saturation. Only active sites contribute to capacity.
 
         Parameters
         ----------
-        loading : float
+        loading : float or ndarray
             The loading at which to calculate the pressure.
 
         Returns
         -------
-        float
-            Pressure at specified loading.
+        float or ndarray
+            Pressure at specified loading, preserving the input shape.
+
+        Notes
+        -----
+        Zero loading returns zero pressure; positive finite capacity returns
+        infinity. Invalid loadings or failed roots return NaN element-wise
+        with a logger warning.
         """
-
-        def fun(x):
-            return self.loading(x) - loading
-
-        opt_res = optimize.root(fun, numpy.zeros_like(loading), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {loading} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        return _multisite_pressure(
+            self, loading, [(self.params[f'n_m{i}'], self.params[f'K{i}'], 1.0) for i in (1, 2, 3)],
+        )
 
     def spreading_pressure(self, pressure):
         r"""

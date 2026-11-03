@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -56,17 +57,23 @@ class DSLangmuir(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Site coverages are evaluated in the log domain to avoid overflowing
+        affinity-pressure products.
         """
-        k1p = self.params["K1"] * pressure
-        k2p = self.params["K2"] * pressure
-        return self.params["n_m1"] * k1p / (1.0 + k1p) + self.params["n_m2"] * k2p / (1.0 + k2p)
+        return sum(
+            _site_loading(pressure, self.params[f'n_m{i}'], self.params[f'K{i}'], 1.0)
+            for i in (1, 2)
+        )
 
     def pressure(self, loading):
         """

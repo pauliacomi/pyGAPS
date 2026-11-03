@@ -3,6 +3,7 @@
 import numpy
 from scipy import integrate
 
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -43,18 +44,19 @@ class Toth(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Coverage is evaluated in the log domain to avoid large powers.
         """
-        n_m = self.params["n_m"]
-        Kp = self.params["K"] * pressure
-        t = self.params["t"]
-        return n_m * Kp / (1.0 + (Kp) ** t) ** (1 / t)
+        return _site_loading(pressure, self.params['n_m'], self.params['K'], self.params['t'])
 
     def pressure(self, loading):
         r"""

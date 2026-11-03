@@ -146,42 +146,6 @@ class IsothermBaseModel(abc.ABC):
             Pressure at specified loading.
         """
 
-    def _pressure_from_loading(self, loading, calculate, capacity=numpy.inf, saturation_pressure=numpy.inf):
-        """Evaluate an inverse, handling zero, saturation and invalid elements before calculation."""
-        loading = numpy.asarray(loading, dtype=float)
-        valid = numpy.isfinite(loading) & (loading >= 0) & (loading <= capacity)
-        pressure = numpy.full(loading.shape, numpy.nan)
-        pressure[valid & (loading == 0)] = 0.0
-        saturated = valid & (loading > 0) & (loading == capacity)
-        pressure[saturated] = saturation_pressure
-        interior = valid & (loading > 0) & (loading < capacity)
-
-        if numpy.any(interior):
-            with numpy.errstate(divide='ignore', invalid='ignore', over='ignore', under='ignore'):
-                pressure[interior] = calculate(loading[interior])
-        failed = interior & (~numpy.isfinite(pressure) | (pressure <= 0))
-        pressure[failed] = numpy.nan
-        if numpy.any(~valid | failed):
-            logger.warning(
-                f"{self.name} pressure cannot be calculated for invalid loading values "
-                "or values without a finite positive inverse; returning NaN for those elements."
-            )
-        return pressure.item() if pressure.ndim == 0 else pressure
-
-    @staticmethod
-    def _positive_quadratic_root(loading, a, b):
-        """Solve a*p**2 + b*p - loading = 0 without cancellation, including a=0."""
-        scale = numpy.maximum(numpy.maximum(numpy.abs(a), numpy.abs(b)), loading)
-        a = a / scale
-        b = b / scale
-        loading = loading / scale
-        discriminant = numpy.sqrt(b**2 + 4 * a * loading)
-        return numpy.where(
-            b >= 0,
-            2 * loading / (b + discriminant),
-            (discriminant - b) / (2 * a),
-        )
-
     @abc.abstractmethod
     def spreading_pressure(self, pressure: float) -> float:
         """
@@ -221,6 +185,149 @@ class IsothermBaseModel(abc.ABC):
             The Toth correction, :math:`\Psi`.
         """
         raise NotImplementedError("""This model does not implement T\'oth correction.""")
+
+    def _pressure_from_loading(self, loading, calculate, capacity=numpy.inf, saturation_pressure=numpy.inf):
+        """Evaluate a pressure inverse with the shared domain policy.
+
+        Parameters
+        ----------
+        loading : float or ndarray
+            Requested loadings.
+        calculate : callable
+            Inverse accepting an array of strictly interior loadings.
+        capacity : float, optional
+            Maximum attainable loading; infinity for an unbounded model.
+        saturation_pressure : float, optional
+            Pressure returned at a positive finite capacity.
+
+        Returns
+        -------
+        float or ndarray
+            Pressure with the input shape. Invalid elements are NaN with a
+            logger warning; zero loading maps to zero pressure.
+        """
+        return self._inverse_values(loading, calculate, capacity, saturation_pressure, 'pressure')
+
+    def _inverse_values(self, values, calculate, maximum, endpoint, quantity):
+        """Apply the shared inverse domain policy to scalar or array inputs.
+
+        Parameters
+        ----------
+        values : float or ndarray
+            Requested finite, nonnegative input values.
+        calculate : callable
+            Inverse accepting an array of strictly positive interior inputs.
+        maximum : float
+            Upper input limit, possibly infinity.
+        endpoint : float
+            Result at a positive finite upper input limit.
+        quantity : str
+            Calculated quantity used in warning messages.
+
+        Returns
+        -------
+        float or ndarray
+            Inverse values with the input shape. Zero maps to zero. Invalid
+            inputs and nonpositive or non-finite interior results become NaN
+            with one logger warning per call.
+        """
+        values = numpy.asarray(values, dtype=float)
+        valid = numpy.isfinite(values) & (values >= 0) & (values <= maximum)
+        result = numpy.full(values.shape, numpy.nan)
+        result[valid & (values == 0)] = 0.0
+        saturated = valid & (values > 0) & (values == maximum)
+        result[saturated] = endpoint
+        interior = valid & (values > 0) & (values < maximum)
+
+        if numpy.any(interior):
+            with numpy.errstate(divide='ignore', invalid='ignore', over='ignore', under='ignore'):
+                result[interior] = calculate(values[interior])
+        failed = interior & (~numpy.isfinite(result) | (result <= 0))
+        result[failed] = numpy.nan
+        if numpy.any(~valid | failed):
+            logger.warning(
+                f"{self.name} {quantity} cannot be calculated for invalid input values "
+                "or values without a finite positive inverse; returning NaN for those elements."
+            )
+        return result.item() if result.ndim == 0 else result
+
+    @staticmethod
+    def _bracketed_root(residual, values, lower, upper):
+        """Find independent roots of increasing, model-specific residuals.
+
+        Parameters
+        ----------
+        residual : callable
+            Function of search coordinate and target value. Must increase
+            through zero on the selected physical branch.
+        values : ndarray
+            Target values, validated by the calling domain wrapper.
+        lower, upper : float
+            Finite search-coordinate limits.
+
+        Returns
+        -------
+        ndarray
+            Search coordinates with the target shape. Unbracketed or
+            nonconvergent elements remain NaN; the calling domain wrapper
+            emits the warning after transforming coordinates to inverse values.
+
+        Notes
+        -----
+        Brackets initially expand by four coordinate units, doubling the step
+        at each expansion. Brent's method uses ``xtol=1e-12``, ``rtol=1e-14``
+        and at most 200 iterations. Models supply logarithmic or logit
+        coordinates to avoid unit-dependent absolute tolerances.
+        """
+        result = numpy.full(values.shape, numpy.nan)
+        for index, value in numpy.ndenumerate(values):
+
+            def function(coordinate):
+                return residual(coordinate, value)
+
+            low = min(max(0.0, lower), upper)
+            high = low
+            f_low = function(low)
+            f_high = f_low
+            step = 4.0
+            while f_low > 0 and low > lower:
+                low = max(low - step, lower)
+                f_low = function(low)
+                step *= 2
+            step = 4.0
+            while f_high < 0 and high < upper:
+                high = min(high + step, upper)
+                f_high = function(high)
+                step *= 2
+            if numpy.isnan(f_low) or numpy.isnan(f_high) or f_low > 0 or f_high < 0:
+                continue
+            if f_low == 0:
+                result[index] = low
+            elif f_high == 0:
+                result[index] = high
+            else:
+                try:
+                    root, info = optimize.brentq(function, low, high, xtol=1e-12, rtol=1e-14, maxiter=200, full_output=True, disp=False)
+                except ValueError:
+                    # The shared domain wrapper reports a nonfinite forward evaluation as NaN.
+                    continue
+                if info.converged:
+                    result[index] = root
+        return result
+
+    @staticmethod
+    def _positive_quadratic_root(loading, a, b):
+        """Solve a*p**2 + b*p - loading = 0 without cancellation, including a=0."""
+        scale = numpy.maximum(numpy.maximum(numpy.abs(a), numpy.abs(b)), loading)
+        a = a / scale
+        b = b / scale
+        loading = loading / scale
+        discriminant = numpy.sqrt(b**2 + 4 * a * loading)
+        return numpy.where(
+            b >= 0,
+            2 * loading / (b + discriminant),
+            (discriminant - b) / (2 * a),
+        )
 
     def initial_guess(self, pressure: "list[float]", loading: "list[float]"):
         """

@@ -154,6 +154,109 @@ class TestIsothermModels:
         for parameter in overrides:
             assert model.params[parameter] == pytest.approx(parameters[parameter], rel=FIT_RTOL)
 
+    @pytest.mark.parametrize('m_name', ['WVST', 'JensenSeaton', 'Virial'])
+    def test_models_inverse_round_trip(self, m_name, caplog):
+        model = models.get_isotherm_model(
+            m_name, parameters=MODEL_DATA[m_name]['test_parameters'], **MODEL_CONTEXT.get(m_name, {}),
+        )
+        native = numpy.geomspace(*FIT_DOMAINS[m_name], 32).reshape(4, 8)
+        if model.calculates == 'loading':
+            response, inverse = model.loading, model.pressure
+        else:
+            response, inverse = model.pressure, model.loading
+        actual = inverse(response(native))
+        assert actual.shape == native.shape
+        numpy.testing.assert_allclose(actual, native, rtol=1e-8)
+        assert inverse(0.0) == 0.0
+        scalar = inverse(float(response(native[1, 2])))
+        assert numpy.isscalar(scalar)
+        assert scalar == pytest.approx(native[1, 2], rel=1e-8)
+        assert not caplog.records
+        mixed = inverse(numpy.array([float(response(native[0, 0])), -1.0, numpy.nan]))
+        assert mixed[0] == pytest.approx(native[0, 0], rel=1e-8)
+        assert numpy.isnan(mixed[1:]).all()
+        assert caplog.records
+
+    def test_temkin_cubic_limits(self, caplog):
+        for tht in (-1.0, -1e-12, 0.0, 1e-12, 0.8, 3.0):
+            model = models.get_isotherm_model('TemkinApprox', parameters={'n_m': 5.0, 'K': 3.0, 'tht': tht})
+            loading = 5 * numpy.array([1e-12, 0.05, 1 / 9, 0.5, 0.999999])
+            pressure = model.pressure(loading)
+            assert numpy.isfinite(pressure).all() and (pressure > 0).all()
+            numpy.testing.assert_allclose(model.loading(pressure), loading, rtol=1e-10)
+            assert model.pressure(5.0) == numpy.inf
+        assert not caplog.records
+
+    @pytest.mark.parametrize('m_name', ['DSToth', 'ChemiPhysisorption', 'TSLangmuir'])
+    def test_models_stable_site_inverses(self, m_name, caplog):
+        parameters = {'n_m1': 2.0, 'K1': 1.0, 'n_m2': 1.0, 'K2': 0.01}
+        if m_name == 'DSToth':
+            parameters.update(t1=1000.0, t2=1000.0)
+        elif m_name == 'ChemiPhysisorption':
+            parameters.update(t1=1000.0, Ea=0.0)
+        else:
+            parameters.update(K1=1e200, n_m3=0.0, K3=0.0)
+        model = models.get_isotherm_model(m_name, parameters=parameters, **MODEL_CONTEXT.get(m_name, {}))
+        assert model.loading(1e200) == 3.0
+        assert model.loading(0.0) == 0.0
+        near_capacity = numpy.nextafter(3.0, 0.0)
+        loading = numpy.array([2.5, near_capacity])
+        exponent = 1000.0 if m_name == 'DSToth' else 1.0
+        # Here the first site is saturated to machine precision. Invert the
+        # remaining site's coverage independently, including its tiny vacancy.
+        log_coverage = numpy.log1p(-(3.0 - loading))
+        expected = numpy.exp(log_coverage - numpy.log(-numpy.expm1(exponent * log_coverage)) / exponent) / 0.01
+        numpy.testing.assert_allclose(model.pressure(loading), expected, rtol=1e-10)
+        assert model.pressure(3.0) == numpy.inf
+        assert not caplog.records
+
+    def test_models_stable_log_pressure_residuals(self, caplog):
+        pressure = numpy.array([1e-300, 1.0, 1e300])
+        for name, parameters in (
+            ('FHVST', {'n_m': 1.0, 'K': 1.0, 'a1v': 0.0}),
+            ('WVST', {'n_m': 1.0, 'K': 1.0, 'L1v': 1.0, 'Lv1': 1.0}),
+        ):
+            model = models.get_isotherm_model(name, parameters=parameters)
+            numpy.testing.assert_allclose(model.loading(pressure), [1e-300, 0.5, 1.0], rtol=1e-10)
+            assert model.loading(0.0) == 0.0
+            model.params['K'] = numpy.exp(500.0)
+            if name == 'FHVST':
+                model.params['a1v'] = 1000.0
+                log_pressure = -500.0 + 500000.0 / 501.0
+            else:
+                model.params['Lv1'] = 1000.0
+                log_pressure = -500.0 + numpy.log(500.5) + 999000.0 / 1001.0
+            assert model.loading(numpy.exp(log_pressure)) == pytest.approx(0.5, rel=1e-10)
+
+        model = models.get_isotherm_model('JensenSeaton', parameters={'K': 1.0, 'n_m': 1.0, 'k': 1.0, 't': 1000.0})
+        numpy.testing.assert_allclose(model.loading(pressure), pressure, rtol=1e-3)
+        numpy.testing.assert_allclose(model.pressure(model.loading(pressure)), pressure, rtol=1e-10)
+        assert model.loading(0.0) == 0.0
+        model.params.update(n_m=2.0, k=0.0, t=1.0)
+        near_capacity = numpy.nextafter(2.0, 0.0)
+        expected = 2.0 * near_capacity / (2.0 - near_capacity)
+        assert model.pressure(near_capacity) == pytest.approx(expected, rel=1e-10)
+        model.params['K'] = 0.0
+        assert model.pressure(0.0) == 0.0
+        assert numpy.isnan(model.pressure(2.0))
+        assert caplog.records
+        caplog.clear()
+
+        model = models.get_isotherm_model('Virial', parameters={'K': 1.0, 'A': 1.0, 'B': 0.0, 'C': 0.0})
+        loading = model.loading(pressure)
+        numpy.testing.assert_allclose(numpy.log(loading) + loading, numpy.log(pressure), rtol=1e-10, atol=1e-12)
+        assert not caplog.records
+
+    def test_virial_inverse_increasing_branch(self, caplog):
+        model = models.get_isotherm_model('Virial', parameters={'K': 1.0, 'A': -1.0, 'B': 0.0, 'C': 0.0})
+        pressure = numpy.array([1e-12, 0.1, 1 / numpy.e, 0.5])
+        loading = model.loading(pressure)
+        numpy.testing.assert_allclose(loading[:3], [1e-12, 0.11183255915896297, 1.0], rtol=1e-10)
+        assert numpy.isnan(loading[3])
+        assert caplog.records
+        model.params.update(A=-2.0, B=0.5)
+        numpy.testing.assert_allclose(model.loading(model.pressure(numpy.array([0.1, 2.0]))), [0.1, 2.0], rtol=1e-9)
+
     def test_check_functions(self):
         """Test the model checking functions."""
         assert models.is_model("Henry")

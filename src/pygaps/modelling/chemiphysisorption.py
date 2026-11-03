@@ -2,10 +2,10 @@
 
 import numpy
 from scipy import integrate
-from scipy import optimize
 
+from pygaps.modelling._model_math import _multisite_pressure
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
 
 
 class ChemiPhysisorption(IsothermBaseModel):
@@ -73,51 +73,61 @@ class ChemiPhysisorption(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Site coverages are evaluated in the log domain to avoid large powers.
         """
-        K1p = self.params["K1"] * pressure
-        K2p = self.params["K2"] * pressure
-        t1 = self.params["t1"]
-        Ea = self.params["Ea"]
-        return (self.params['n_m1'] * K1p / (1.0 + (K1p) ** t1) ** (1 / t1)) + (
-            (self.params['n_m2'] * K2p / (1.0 + K2p)) * (numpy.exp(-Ea / self.rt))
+        gamma = numpy.exp(-self.params['Ea'] / self.rt)
+        return _site_loading(pressure, self.params['n_m1'], self.params['K1'], self.params['t1']) + _site_loading(
+            pressure, gamma * self.params['n_m2'], self.params['K2'], 1.0,
         )
 
     def pressure(self, loading):
         """
         Calculate pressure at specified loading.
 
-        For the ChemiPhysisorption model, the pressure will
-        be computed numerically as no analytical inversion is possible.
+        Invert each loading independently with a bracketed root in log-pressure
+        coordinates, using stable log-coverages and a vacancy residual near
+        saturation. Capacity includes the Arrhenius-weighted chemisorption
+        contribution and excludes inactive sites.
 
         Parameters
         ----------
-        loading : float
+        loading : float or ndarray
             The loading at which to calculate the pressure.
 
         Returns
         -------
-        float
-            Pressure at specified loading.
+        float or ndarray
+            Pressure at specified loading, preserving the input shape.
+
+        Raises
+        ------
+        ParameterError
+            If the model temperature has not been initialized.
+
+        Notes
+        -----
+        Zero loading returns zero pressure; positive finite capacity returns
+        infinity. Invalid loadings or failed roots return NaN element-wise
+        with a logger warning.
         """
-
-        def fun(x):
-            return self.loading(x) - loading
-
-        opt_res = optimize.root(fun, numpy.zeros_like(loading), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {loading} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        gamma = numpy.exp(-self.params['Ea'] / self.rt)
+        return _multisite_pressure(
+            self, loading,
+            [
+                (self.params['n_m1'], self.params['K1'], self.params['t1']),
+                (gamma * self.params['n_m2'], self.params['K2'], 1.0),
+            ],
+        )
 
     def spreading_pressure(self, pressure):
         r"""

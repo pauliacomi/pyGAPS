@@ -1,10 +1,8 @@
 """Wilson-VST isotherm model."""
 
 import numpy
-from scipy import optimize
 
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
 
 
 class WVST(IsothermBaseModel):
@@ -81,33 +79,39 @@ class WVST(IsothermBaseModel):
         """
         Calculate loading at specified pressure.
 
-        Careful!
-        For the W-VST model, the loading has to
-        be computed numerically.
+        Invert each pressure independently with a bracketed root in
+        logit-coverage coordinates, using a log-pressure residual to avoid
+        exponential overflow.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
-            Loading at specified pressure.
+        float or ndarray
+            Loading at specified pressure, preserving the input shape.
 
+        Notes
+        -----
+        Zero pressure returns zero loading. Negative or non-finite pressures
+        and failed roots return NaN element-wise with a logger warning.
+        Very high finite pressures can round the result to ``n_m``.
         """
+        capacity = self.params['n_m']
 
-        def fun(x):
-            return self.pressure(x) - pressure
+        def calculate(values):
+            log_capacity = numpy.log(capacity)
+            roots = self._bracketed_root(
+                lambda coordinate, target: self._log_pressure(coordinate) - target,
+                numpy.log(values),
+                numpy.log(numpy.nextafter(0.0, 1.0)) - log_capacity,
+                numpy.finfo(float).max,
+            )
+            return numpy.minimum(capacity, numpy.exp(log_capacity - numpy.logaddexp(0.0, -roots)))
 
-        opt_res = optimize.root(fun, numpy.zeros_like(pressure), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {pressure} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        return self._inverse_values(pressure, calculate, numpy.inf, capacity, 'loading')
 
     def pressure(self, loading):
         """
@@ -164,6 +168,31 @@ class WVST(IsothermBaseModel):
             Numerical spreading-pressure integration is not implemented.
         """
         raise NotImplementedError
+
+    def _log_pressure(self, logit):
+        """Evaluate log-pressure using positive coverage-vacancy sums.
+
+        Parameters
+        ----------
+        logit : float or ndarray
+            Natural logarithm of coverage divided by vacancy fraction.
+
+        Returns
+        -------
+        float or ndarray
+            Natural logarithm of pressure without exponentiating activity.
+        """
+        coverage = numpy.exp(-numpy.logaddexp(0.0, -logit))
+        vacancy = numpy.exp(-numpy.logaddexp(0.0, logit))
+        L1v, Lv1 = self.params['L1v'], self.params['Lv1']
+        denominator1 = vacancy + Lv1 * coverage
+        denominator2 = L1v * vacancy + coverage
+        return (
+            numpy.log(self.params['n_m']) - numpy.log(self.params['K']) + logit
+            + numpy.log(L1v) + numpy.log(denominator1) - numpy.log(denominator2)
+            - Lv1 * ((1 - Lv1) * coverage / denominator1)
+            - (1 - L1v) * coverage / denominator2
+        )
 
     def initial_guess(self, pressure, loading):
         """

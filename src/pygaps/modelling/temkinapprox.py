@@ -1,10 +1,9 @@
 """Temkin Approximation isotherm model."""
 
 import numpy
-from scipy import optimize
 
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
+from pygaps.utilities.exceptions import ParameterError
 
 
 class TemkinApprox(IsothermBaseModel):
@@ -68,34 +67,76 @@ class TemkinApprox(IsothermBaseModel):
         return n_m * (lang_load + tht * lang_load**2 * (lang_load - 1))
 
     def pressure(self, loading):
-        """
+        r"""
         Calculate pressure at specified loading.
 
-        For the TemkinApprox model, the pressure will
-        be computed numerically as no analytical inversion is possible.
+        Solve the coverage cubic analytically on the physical branch:
+
+        .. math::
+
+            \theta \lambda^3 - \theta \lambda^2 + \lambda - n/n_m = 0,
+            \qquad p = \frac{\lambda}{K(1-\lambda)}.
+
+        Zero interaction uses the Langmuir limit. The repeated-root case at
+        ``tht=3`` is evaluated separately.
 
         Parameters
         ----------
-        loading : float
+        loading : float or ndarray
             The loading at which to calculate the pressure.
 
         Returns
         -------
-        float
-            Pressure at specified loading.
+        float or ndarray
+            Pressure at specified loading, preserving the input shape.
+
+        Raises
+        ------
+        ParameterError
+            If ``tht`` is outside [-1, 3], where a unique physical inverse
+            is not guaranteed.
+
+        Notes
+        -----
+        Zero loading returns zero pressure; positive finite capacity returns
+        infinity. Invalid loadings or failed evaluations return NaN
+        element-wise with a logger warning.
         """
+        nm = self.params['n_m']
+        K = self.params['K']
+        tht = self.params['tht']
+        if not -1 <= tht <= 3:
+            raise ParameterError("TemkinApprox inversion requires -1 <= tht <= 3 for a unique physical branch.")
 
-        def fun(x):
-            return self.loading(x) - loading
+        def inverse(n):
+            q = n.astype(numpy.longdouble) / nm
+            if tht == 0:
+                return numpy.asarray(q / (K * (1 - q)), dtype=float)
+            a = (3 - numpy.longdouble(tht)) / (3 * tht)
+            b = (q - numpy.longdouble(1) / 3) / tht + numpy.longdouble(2) / 27
+            if tht == 3:
+                coverage = numpy.longdouble(1) / 3 + numpy.cbrt(b)
+            elif tht > 0:
+                scale = numpy.sqrt(a / 3)
+                coverage = numpy.longdouble(1) / 3 + 2 * scale * numpy.sinh(numpy.arcsinh(b / (2 * scale**3)) / 3)
+            else:
+                scale = numpy.sqrt(-a / 3)
+                angle = numpy.arccos(numpy.clip(b / (2 * scale**3), -1, 1)) / 3
+                coverage = numpy.longdouble(1) / 3 + 2 * scale * numpy.cos(angle - 2 * numpy.longdouble(numpy.pi) / 3)
+            # Rationalized coverage/vacancy avoid subtractive cancellation at either endpoint.
+            vacancy = 1 - coverage
+            low_coverage = q / (1 + tht * coverage * (coverage - 1))
+            low_vacancy = (1 - q) / (1 + tht - 2 * tht * vacancy + tht * vacancy**2)
+            return numpy.asarray(
+                numpy.where(
+                    q <= 0.5,
+                    low_coverage / (K * (1 - low_coverage)),
+                    (1 - low_vacancy) / (K * low_vacancy),
+                ),
+                dtype=float,
+            )
 
-        opt_res = optimize.root(fun, numpy.zeros_like(loading), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {loading} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        return self._pressure_from_loading(loading, inverse, capacity=nm if K > 0 else 0)
 
     def spreading_pressure(self, pressure):
         r"""

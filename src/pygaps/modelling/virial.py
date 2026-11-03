@@ -1,7 +1,6 @@
 """Virial isotherm model."""
 
 import numpy
-from scipy import optimize
 
 from pygaps import logger
 from pygaps.modelling.base_model import IsothermBaseModel
@@ -55,9 +54,10 @@ class Virial(IsothermBaseModel):
         """
         Calculate loading at specified pressure.
 
-        Careful!
-        For the Virial model, the loading has to
-        be computed numerically.
+        Invert pressure numerically on the increasing branch connected to
+        zero loading, using independent bracketed roots in log-loading
+        coordinates with a log-pressure residual, avoiding exponentiation
+        of the Virial polynomial.
 
         Parameters
         ----------
@@ -67,23 +67,47 @@ class Virial(IsothermBaseModel):
         Returns
         -------
         float or ndarray
-            Loading at specified pressure.
+            Loading at specified pressure, preserving the input shape.
+
+        Notes
+        -----
+        The first local pressure maximum ends the branch; a stationary point
+        without a decrease does not. At the maximum, return the turning-point
+        loading. Larger pressures, negative or non-finite inputs, and failed
+        roots return NaN element-wise with a logger warning. Zero pressure
+        returns zero loading.
         """
-        if numpy.ndim(pressure) > 0:
-            pressures = numpy.asarray(pressure)
-            return numpy.array([self.loading(value) for value in pressures.flat]).reshape(pressures.shape)
+        A, B, C = (self.params[key] for key in ('A', 'B', 'C'))
+        roots = numpy.roots([3 * C, 2 * B, A, 1.0])
+        positive = sorted(root.real for root in roots if abs(root.imag) <= 1e-10 * max(1, abs(root.real)) and root.real > 0)
+        upper = numpy.inf
+        for index, root in enumerate(positive):
+            after = (root + positive[index + 1]) / 2 if index + 1 < len(positive) else root + max(1.0, root)
+            if 1 + after * (A + after * (2 * B + after * 3 * C)) < 0:
+                upper = root
+                break
+        def log_pressure(log_loading):
+            n = numpy.exp(log_loading)
+            return log_loading - numpy.log(self.params['K']) + n * (A + n * (B + n * C))
 
-        def fun(x):
-            return (self.pressure(x) - pressure) ** 2
+        with numpy.errstate(over='ignore', under='ignore', invalid='ignore', divide='ignore'):
+            maximum = numpy.exp(log_pressure(numpy.log(upper))) if numpy.isfinite(upper) else numpy.inf
 
-        opt_res = optimize.minimize(fun, pressure, method='Nelder-Mead')
+        def calculate(values):
+            limit = numpy.nextafter(upper, 0.0) if numpy.isfinite(upper) else numpy.finfo(float).max
+            roots = self._bracketed_root(
+                lambda coordinate, target: log_pressure(coordinate) - target,
+                numpy.log(values), numpy.log(numpy.nextafter(0.0, 1.0)), numpy.log(limit),
+            )
+            return numpy.minimum(numpy.exp(roots), limit)
 
-        if not opt_res.success:
-            raise CalculationError(f"Root finding failed. Error: \n\t{opt_res.message}")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        return self._inverse_values(
+            pressure,
+            calculate,
+            maximum if self.params['K'] > 0 else 0,
+            upper,
+            'loading',
+        )
 
     def pressure(self, loading):
         """

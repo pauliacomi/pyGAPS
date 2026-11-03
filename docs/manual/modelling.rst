@@ -148,33 +148,8 @@ any selected candidate raises ``ParameterError``. For example, this supplies
         param_guess={'n_m': 5},
     )
 
-Default fitting bounds restrict TemkinApprox's interaction parameter to
-``[-1, 3]`` (nondecreasing loading), Quadratic equilibrium constants to
-nonnegative values, and DA's exponent to ``[1, 6]``. DA starts with an exponent
-guess of two.
 
-Singular endpoints are excluded using small numerical margins:
 
-- FHVST ``a1v >= -1 + 1e-6``;
-- WVST ``L1v, Lv1 >= 1e-6``;
-- Freundlich ``m >= 1e-6`` and all Toth exponents ``t >= 1e-6`` (including
-  DSToth and ChemiPhysisorption);
-- DR/DA ``e >= 1e-6`` J/mol;
-- Virial ``K >= 1e-12`` in the current loading/pressure units.
-
-These margins are numerical safeguards, not physical minimum values, and do
-not guarantee good conditioning near a bound. In particular, Virial's margin
-is unit-dependent. Explicit ``param_bounds`` overrides remain available; they
-can also permit nonphysical or singular regions, so use them with care.
-Bounds apply to fitting, not validation of directly supplied model parameters.
-BET/GAB and JensenSeaton bounds are unchanged.
-
-Virial fits require at least three measured points below half the maximum
-observed loading. The former ``optimization_params={'add_point': True}``
-option is deprecated and ignored with a logger warning from Virial: synthetic
-observations are no longer added to make sparse data pass this safeguard.
-Remove the key from your options and collect additional low-loading
-measurements if needed.
 
 Once the a ``ModelIsotherm`` is generated, it can be used as a regular
 ``PointIsotherm``, as it contains the same common methods. Some slight
@@ -198,11 +173,7 @@ Temperature-dependent models
 
 DR, DA and ChemiPhysisorption require an explicit temperature to evaluate or
 fit their equations. A ``ModelIsotherm`` supplies its temperature in Kelvin,
-regardless of the temperature unit used in its metadata. This applies both
-when fitting data and when attaching a model instance, including models read
-from older files.
-
-For standalone models, pass ``temperature`` in Kelvin:
+regardless of the temperature unit used in its metadata. For standalone models, pass ``temperature`` in Kelvin:
 
 .. code:: python
 
@@ -213,23 +184,13 @@ For standalone models, pass ``temperature`` in Kelvin:
     )
     restored = pgm.model_from_dict(model.to_dict())
 
-Model dictionaries preserve this temperature outside the fitted parameters.
-An uninitialized model can still be constructed, but temperature-dependent
-evaluation or guessing raises ``ParameterError`` until a finite positive
-temperature is supplied. The previous implicit assumption ``RT=1000`` is no
-longer used.
-
-When an attached model has a different temperature, pyGAPS warns and uses the
-owning isotherm's temperature. Temperature-dependent instances are shallow-copied
-when attached, so changing the context does not alter another isotherm using
-the same original instance. Fitted parameter dictionaries remain shared.
 
 
-Analytical pressure inverses
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For models with an analytical pressure inverse (Henry, Langmuir, DSLangmuir,
-BET, GAB, Freundlich, DA, DR, Quadratic and Toth), negative, non-finite or
+Model inverses
+~~~~~~~~~~~~~~
+
+For loading-native models' pressure inverses, negative, non-finite or
 unattainable loadings return ``NaN`` and emit a pyGAPS logger warning. For array
 inputs, only invalid elements become ``NaN``; valid elements are still evaluated
 and the input shape is preserved. Scalar inputs return a scalar.
@@ -244,8 +205,8 @@ Capacity is determined by the model parameters, not the range of fitted data.
 For example, a DSLangmuir site with zero affinity contributes no capacity, BET
 with ``N=0`` has the finite Langmuir capacity, and Quadratic with ``Kb=0`` has
 capacity ``n_m`` rather than ``2*n_m``. If all adsorption contributions vanish,
-only zero loading can be inverted. Numerical pressure inverses do not yet
-share this contract.
+only zero loading can be inverted.
+
 
 
 .. _modelling-compare:
