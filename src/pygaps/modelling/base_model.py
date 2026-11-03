@@ -252,7 +252,7 @@ class IsothermBaseModel(abc.ABC):
         return result.item() if result.ndim == 0 else result
 
     @staticmethod
-    def _bracketed_root(residual, values, lower, upper):
+    def _bracketed_root(residual, values, lower, upper, brackets=None):
         """Find independent roots of increasing, model-specific residuals.
 
         Parameters
@@ -264,6 +264,9 @@ class IsothermBaseModel(abc.ABC):
             Target values, validated by the calling domain wrapper.
         lower, upper : float
             Finite search-coordinate limits.
+        brackets : tuple of ndarray, optional
+            Model-derived lower and upper starting coordinates with the target
+            shape. Clipped to search limits and expanded if needed.
 
         Returns
         -------
@@ -285,10 +288,10 @@ class IsothermBaseModel(abc.ABC):
             def function(coordinate):
                 return residual(coordinate, value)
 
-            low = min(max(0.0, lower), upper)
-            high = low
+            low = min(max(0.0 if brackets is None else brackets[0][index], lower), upper)
+            high = low if brackets is None else min(max(brackets[1][index], lower), upper)
             f_low = function(low)
-            f_high = f_low
+            f_high = f_low if high == low else function(high)
             step = 4.0
             while f_low > 0 and low > lower:
                 low = max(low - step, lower)

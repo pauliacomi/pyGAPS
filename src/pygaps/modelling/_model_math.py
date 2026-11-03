@@ -65,6 +65,8 @@ def _multisite_pressure(model, loading, sites):
     float or ndarray
         Pressure under the shared domain policy. Inactive sites are
         excluded, and a vacancy residual avoids cancellation near capacity.
+        Individual-site inverses at the requested fractional total coverage
+        provide model-derived lower and upper pressure brackets.
     """
     active = [(capacity, affinity, exponent) for capacity, affinity, exponent in sites if capacity > 0 and affinity > 0]
     capacity = sum(site[0] for site in active)
@@ -77,12 +79,33 @@ def _multisite_pressure(model, loading, sites):
             near_capacity = target > capacity / 2
             total = 0.0
             for n_m, log_K, t in coefficients:
+                if t == 1.0:
+                    z = log_pressure + log_K
+                    small = math.exp(-abs(z))
+                    fraction = small / (1 + small)
+                    coverage = 1 - fraction if z >= 0 else fraction
+                    vacancy = fraction if z >= 0 else 1 - fraction
+                    total += -n_m * vacancy if near_capacity else n_m * coverage
+                    continue
                 site_log_coverage = log_coverage(log_pressure, log_K, t)
                 total += n_m * (math.expm1(site_log_coverage) if near_capacity else math.exp(site_log_coverage))
             return (capacity - target) + total if near_capacity else total - target
 
+        log_fraction = numpy.empty_like(values)
+        near_capacity = values > capacity / 2
+        log_fraction[near_capacity] = numpy.log1p((values[near_capacity] - capacity) / capacity)
+        log_fraction[~near_capacity] = numpy.log(values[~near_capacity]) - math.log(capacity)
+        lower = numpy.full_like(values, numpy.inf)
+        upper = numpy.full_like(values, -numpy.inf)
+        for _, log_K, t in coefficients:
+            log_inverse = log_fraction - log_K - numpy.log(-numpy.expm1(t * log_fraction)) / t
+            lower = numpy.minimum(lower, log_inverse)
+            upper = numpy.maximum(upper, log_inverse)
+        # Widen exact bounds slightly so rounding cannot exclude the root.
+        margin = 1e-12 * numpy.maximum(1.0, numpy.maximum(numpy.abs(lower), numpy.abs(upper)))
         roots = model._bracketed_root(
             residual, values, numpy.log(numpy.nextafter(0.0, 1.0)), numpy.log(numpy.finfo(float).max),
+            brackets=(lower - margin, upper + margin),
         )
         return numpy.exp(roots)
 

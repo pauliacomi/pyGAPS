@@ -207,6 +207,11 @@ with ``N=0`` has the finite Langmuir capacity, and Quadratic with ``Kb=0`` has
 capacity ``n_m`` rather than ``2*n_m``. If all adsorption contributions vanish,
 only zero loading can be inverted.
 
+Langmuir/Toth-family models share stable site mathematics in the private
+``_model_math`` utility. Numerical multi-site inverses use a specialized
+Langmuir residual and start with pressure brackets derived from individual-site inverses at
+the requested fractional total coverage. Brackets expand if rounding requires
+it; existing analytical inverses are retained.
 
 
 .. _modelling-compare:
