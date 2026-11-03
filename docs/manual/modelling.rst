@@ -148,6 +148,13 @@ any selected candidate raises ``ParameterError``. For example, this supplies
         param_guess={'n_m': 5},
     )
 
+Virial fits require at least three measured points below half the maximum
+observed loading. The former ``optimization_params={'add_point': True}``
+option is deprecated and ignored with a logger warning from Virial: synthetic
+observations are no longer added to make sparse data pass this safeguard.
+Remove the key from your options and collect additional low-loading
+measurements if needed.
+
 Once the a ``ModelIsotherm`` is generated, it can be used as a regular
 ``PointIsotherm``, as it contains the same common methods. Some slight
 differences exist:

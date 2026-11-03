@@ -169,6 +169,14 @@ class Virial(IsothermBaseModel):
         verbose : bool, optional
             Prints out extra information about steps taken.
         """
+        optimization_params = dict(optimization_params or {})
+        # TODO: Remove add_point compatibility handling in the next major release.
+        if 'add_point' in optimization_params:
+            optimization_params.pop('add_point')
+            logger.warning(
+                "Virial's 'add_point' option is deprecated and ignored. Synthetic observations are no longer added; "
+                "provide at least three points below half the maximum observed loading."
+            )
         if verbose:
             logger.info(f"Attempting to model using {self.name}")
 
@@ -187,29 +195,18 @@ class Virial(IsothermBaseModel):
         # define fitting function as polynomial transformed input
         ln_p_over_n = numpy.log(numpy.divide(pressure, loading))
 
-        # add point
-        add_point = False
-        added_point = False
-        if optimization_params:
-            add_point = optimization_params.pop('add_point', None)
         fractional_loading = loading / max(loading)
         if len(fractional_loading[fractional_loading < 0.5]) < 3:
-            if not add_point:
-                raise CalculationError(
-                    """
-                    The isotherm recorded has very few points below 0.5
-                    fractional loading. If a virial model fit is attempted
-                    the resulting polynomial will likely be unstable in the
-                    low loading region.
+            raise CalculationError(
+                """
+                The isotherm recorded has very few points below 0.5
+                fractional loading. The resulting virial polynomial will
+                likely be unstable in the low loading region.
 
-                    You can pass ``add_point=True`` in ``optimization_params``
-                    to attempt to add a point in the low pressure region or
-                    record better isotherms.
-                    """
-                )
-            added_point = True
-            ln_p_over_n = numpy.hstack([ln_p_over_n[0], ln_p_over_n])
-            loading = numpy.hstack([1e-1, loading])
+                Record at least three points below half the maximum observed
+                loading before attempting a virial fit.
+                """
+            )
 
         def fit_func(x, L, ln_p_over_n):
             for i, _ in enumerate(param_names):
@@ -240,4 +237,4 @@ class Virial(IsothermBaseModel):
 
             logger.info(f"Model {self.name} success, RMSE is {self.rmse:.4g}")
             n_load = numpy.linspace(1e-2, numpy.amax(loading), 100)
-            virial_plot(loading, ln_p_over_n, n_load, numpy.log(numpy.divide(self.pressure(n_load), n_load)), added_point)
+            virial_plot(loading, ln_p_over_n, n_load, numpy.log(numpy.divide(self.pressure(n_load), n_load)), added_point=False)

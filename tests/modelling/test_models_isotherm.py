@@ -242,7 +242,9 @@ class TestIsothermModels:
         """Recover a known curve on points not used in the fit."""
         reference, pressure, loading, held_input = make_fit_case(m_name)
         model, guess = make_fitting_model(reference, pressure, loading)
-        model.fit(pressure, loading, guess, optimization_params={'max_nfev': 2000})
+        options = {'max_nfev': 2000}
+        model.fit(pressure, loading, guess, optimization_params=options)
+        assert options == {'max_nfev': 2000}
 
         prediction = getattr(model, model.calculates)(held_input)
         expected = getattr(reference, reference.calculates)(held_input)
@@ -354,10 +356,34 @@ class TestIsothermModels:
         with pytest.raises(pgEx.CalculationError, match='maximum number of function evaluations'):
             model.fit(pressure, loading, guess, optimization_params={'max_nfev': 1})
 
-    def test_virial_fit_insufficient_low_loading(self):
-        loading = numpy.array([1.0, 1.5, 2.0])
-        reference = models.get_isotherm_model('Virial', parameters=MODEL_DATA['Virial']['test_parameters'])
+    @pytest.mark.parametrize('add_point', [True, False])
+    def test_virial_fit_ignores_retired_option(self, add_point, caplog):
+        reference, pressure, loading, _ = make_fit_case('Virial')
+        model, guess = make_fitting_model(reference, pressure, loading)
+        options = {'add_point': add_point, 'max_nfev': 2000}
+        model.fit(pressure, loading, guess, optimization_params=options)
+        assert options == {'add_point': add_point, 'max_nfev': 2000}
+        assert any('add_point' in record.message and 'deprecated and ignored' in record.message for record in caplog.records)
+        assert model.rmse == pytest.approx(calculate_fit_rmse(model, pressure, loading), abs=1e-14)
+        numpy.testing.assert_allclose(model.pressure(loading), pressure, rtol=FIT_RTOL)
+
+    @pytest.mark.parametrize('scale', [1.0, 1e-3, 1e3])
+    @pytest.mark.parametrize('add_point', [None, True, False])
+    def test_virial_fit_insufficient_low_loading(self, scale, add_point, caplog):
+        loading = scale * numpy.array([1.0, 1.5, 2.0])
+        parameters = MODEL_DATA['Virial']['test_parameters']
+        scaled_parameters = {
+            'K': parameters['K'] * scale,
+            'A': parameters['A'] / scale,
+            'B': parameters['B'] / scale**2,
+            'C': parameters['C'] / scale**3,
+        }
+        reference = models.get_isotherm_model('Virial', parameters=scaled_parameters)
         pressure = reference.pressure(loading)
         model, guess = make_fitting_model(reference, pressure, loading)
+        options = {} if add_point is None else {'add_point': add_point}
         with pytest.raises(pgEx.CalculationError, match='very few points below 0.5'):
-            model.fit(pressure, loading, guess)
+            model.fit(pressure, loading, guess, optimization_params=options)
+        assert options == ({} if add_point is None else {'add_point': add_point})
+        if add_point is not None:
+            assert any('deprecated and ignored' in record.message for record in caplog.records)

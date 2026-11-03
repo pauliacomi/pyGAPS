@@ -302,6 +302,14 @@ class TestModelIsotherm:
         with pytest.raises(pgEx.ParameterError, match='not a valid parameter'):
             pgm.model_iso(basic_pointisotherm, model=['Henry', 'Langmuir'], **{option: {'typo': 1}})
 
+    @pytest.mark.parametrize('model_names', [['Henry', 'Virial'], ['Virial', 'Henry']])
+    def test_isotherm_selection_preserves_solver_options(self, langmuir_pointisotherm, model_names):
+        options = {'max_nfev': 2000}
+        fitted = pgm.model_iso(langmuir_pointisotherm, model=model_names, optimization_params=options)
+        assert fitted.model.name in model_names
+        assert numpy.isfinite(fitted.model.rmse)
+        assert options == {'max_nfev': 2000}
+
     @mpl_cleanup
     @pytest.mark.parametrize('file', [data['file'] for data in DATA.values()])
     def test_isotherm_create_guess(self, file, data_char_path):
