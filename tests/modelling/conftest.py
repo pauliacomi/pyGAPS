@@ -5,6 +5,11 @@ pressure=1, loading=1. FIT_DOMAINS and FIT_PARAMETER_OVERRIDES describe separate
 synthetic optimization checks.
 """
 
+from scipy.constants import gas_constant
+
+# Preserve historical RT=1000 reference values with an explicit Kelvin context.
+MODEL_CONTEXT = {name: {'temperature': 1000 / gas_constant} for name in ('DR', 'DA', 'ChemiPhysisorption')}
+
 MODEL_DATA = {
     'Henry': {
         'initial_guess': {

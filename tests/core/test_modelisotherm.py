@@ -11,6 +11,8 @@ import pygaps.parsing as pgp
 import pygaps.utilities.exceptions as pgEx
 
 from ..characterisation.conftest import DATA
+from ..modelling.conftest import MODEL_CONTEXT
+from ..modelling.conftest import MODEL_DATA
 from ..test_utils import mpl_cleanup
 from .conftest import LOADING_AT_PARAM
 from .conftest import LOADING_PARAM
@@ -48,6 +50,52 @@ class TestModelConvenience:
 @pytest.mark.core
 class TestModelIsotherm:
     """Test the ModelIsotherm class."""
+
+    @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
+    @pytest.mark.parametrize('temperature, unit', [(77.35, 'K'), (-195.8, '°C')])
+    @pytest.mark.parametrize('construction', ['fit', 'instance', 'legacy'])
+    def test_models_temperature_context(self, m_name, temperature, unit, construction, isotherm_parameters):
+        parameters = MODEL_DATA[m_name]['test_parameters']
+        reference = pgm.get_isotherm_model(m_name, parameters=parameters)
+        reference.__init_parameters__({'temperature': 77.35})
+        pressure = numpy.geomspace(0.05, 0.9, 64)
+        loading = reference.loading(pressure)
+        metadata = {**isotherm_parameters, 'temperature': temperature, 'temperature_unit': unit}
+        if construction == 'fit':
+            isotherm = pygaps.ModelIsotherm(
+                pressure=pressure, loading=loading, model=m_name,
+                param_guess=parameters, **metadata,
+            )
+        else:
+            model_dict = reference.to_dict()
+            if construction == 'legacy':
+                model_dict.pop('temperature', None)
+            isotherm = pygaps.ModelIsotherm(model=pgm.model_from_dict(model_dict), **metadata)
+        numpy.testing.assert_allclose(isotherm.loading_at(pressure), loading, rtol=1e-8)
+        assert isotherm.model.temperature == pytest.approx(77.35)
+        isotherm.convert_temperature('K')
+        numpy.testing.assert_allclose(isotherm.loading_at(pressure), loading, rtol=1e-8)
+
+    @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
+    def test_models_temperature_conflict(self, m_name, isotherm_parameters, caplog):
+        model = pgm.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
+        model.__init_parameters__({'temperature': 300.0})
+        isotherm = pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'temperature': 77.35})
+        assert isotherm.model.temperature == pytest.approx(77.35)
+        assert any('temperature' in record.message and m_name in record.message for record in caplog.records)
+        assert model.temperature == 300.0
+        assert isotherm.model is not model
+
+    @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
+    def test_models_temperature_reused_instance(self, m_name, isotherm_parameters):
+        model = pgm.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
+        first = pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'temperature': 77.35})
+        expected = first.loading_at(0.5)
+        second = pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'temperature': 300.0})
+        assert model.temperature is None
+        assert first.model.temperature == 77.35
+        assert second.model.temperature == 300.0
+        assert first.loading_at(0.5) == expected
 
     @pytest.mark.parametrize('index', [None, [10, 20, 30], ['same', 'same', 'other']])
     def test_descending_dataframe_branches(self, index, isotherm_parameters):

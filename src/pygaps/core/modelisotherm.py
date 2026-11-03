@@ -1,6 +1,7 @@
 """Class representing a model of and isotherm."""
 
 import typing as t
+from copy import copy
 
 import numpy
 import pandas
@@ -165,7 +166,7 @@ class ModelIsotherm(BaseIsotherm):
             process = True
 
         elif is_model_class(model):
-            self.model = model
+            self.model = copy(model) if model.requires_temperature else model
             self.branch = branch
 
             process = False
@@ -190,9 +191,15 @@ class ModelIsotherm(BaseIsotherm):
                 param_bounds=param_bounds,
             )
 
-            # Pass odd parameters
-            self.model.__init_parameters__(other_properties)
+        if self.model.requires_temperature and self.model.temperature is not None:
+            if not numpy.isclose(self.model.temperature, self.temperature, rtol=1e-12, atol=1e-10):
+                logger.warning(
+                    f"{self.model.name} model temperature {self.model.temperature} K differs from "
+                    f"the isotherm temperature {self.temperature} K; using the isotherm temperature."
+                )
+        self.model.__init_parameters__({**other_properties, 'temperature': self.temperature, 'temperature_unit': 'K'})
 
+        if process:
             # Dictionary of parameters as a starting point for data fitting.
             if param_guess:
                 for param in param_guess.keys():

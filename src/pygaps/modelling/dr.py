@@ -1,7 +1,6 @@
 """Dubinin-Radushkevitch isotherm model."""
 
 import numpy
-from scipy import constants
 from scipy import integrate
 
 from pygaps.modelling.base_model import IsothermBaseModel
@@ -55,11 +54,12 @@ class DR(IsothermBaseModel):
         (0, numpy.inf),
         (0, numpy.inf),
     )
-    minus_rt = -1000  # initial value for guess
+    requires_temperature = True
 
-    def __init_parameters__(self, params):
-        """Initialize model parameters from isotherm data."""
-        self.minus_rt = -constants.gas_constant * params['temperature']
+    @property
+    def minus_rt(self):
+        """Return -RT from the model's Kelvin temperature."""
+        return -self.rt
 
     def loading(self, pressure):
         """

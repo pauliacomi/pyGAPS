@@ -3,6 +3,7 @@
 import abc
 
 import numpy
+from scipy import constants
 from scipy import optimize
 
 from pygaps import logger
@@ -20,6 +21,7 @@ class IsothermBaseModel(abc.ABC):
     calculates: str = None  # loading/pressure
     param_names: "tuple[str]" = ()
     param_default_bounds: "tuple[tuple[float,float]]" = ()
+    requires_temperature = False
 
     #
     # Instance specific
@@ -61,9 +63,27 @@ class IsothermBaseModel(abc.ABC):
         self.pressure_range = params.pop('pressure_range', (numpy.nan, numpy.nan))
         self.loading_range = params.pop('loading_range', (numpy.nan, numpy.nan))
         self.rmse = params.pop('rmse', numpy.nan)
+        self.temperature = None
+        if self.requires_temperature:
+            self.__init_parameters__(params)
 
     def __init_parameters__(self, params):
-        """Initialize model parameters from isotherm data."""
+        """Initialize temperature-dependent model context, with temperature in Kelvin."""
+        if self.requires_temperature and params.get('temperature') is not None:
+            try:
+                temperature = float(params['temperature'])
+            except (TypeError, ValueError) as err:
+                raise ParameterError(f"{self.name} requires a finite positive temperature in Kelvin.") from err
+            if not numpy.isfinite(temperature) or temperature <= 0:
+                raise ParameterError(f"{self.name} requires a finite positive temperature in Kelvin.")
+            self.temperature = temperature
+
+    @property
+    def rt(self):
+        """Return RT in J/mol, requiring an explicit Kelvin temperature."""
+        if self.temperature is None:
+            raise ParameterError(f"{self.name} requires a temperature in Kelvin before evaluation or fitting.")
+        return constants.gas_constant * self.temperature
 
     def __repr__(self):
         """Print model name."""
@@ -83,13 +103,16 @@ class IsothermBaseModel(abc.ABC):
 
     def to_dict(self):
         """Convert model to a dictionary."""
-        return {
+        model_dict = {
             'name': self.name,
             'rmse': self.rmse,
             'parameters': self.params,
             'pressure_range': self.pressure_range,
             'loading_range': self.loading_range,
         }
+        if self.requires_temperature and self.temperature is not None:
+            model_dict['temperature'] = self.temperature
+        return model_dict
 
     @abc.abstractmethod
     def loading(self, pressure: float) -> float:

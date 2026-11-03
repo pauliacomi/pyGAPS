@@ -21,7 +21,7 @@ from pygaps.modelling import model_from_dict
     ],
 )
 def test_toth_correction_matches_loading_derivative(name, parameters):
-    model = model_from_dict({'name': name, 'parameters': parameters})
+    model = model_from_dict({'name': name, 'parameters': parameters, 'temperature': 300.0})
     for pressure in (0.1, 1.0, 5.0):
         step = pressure * 1e-5
         derivative = (model.loading(pressure + step) - model.loading(pressure - step)) / (2 * step)

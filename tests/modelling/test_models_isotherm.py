@@ -4,6 +4,7 @@ import logging
 
 import numpy
 import pytest
+from scipy.constants import gas_constant
 from scipy.integrate import quad
 
 import pygaps.modelling as models
@@ -12,6 +13,7 @@ import pygaps.utilities.exceptions as pgEx
 from .conftest import ANALYTICAL_INVERSE_CASES
 from .conftest import FIT_DOMAINS
 from .conftest import FIT_PARAMETER_OVERRIDES
+from .conftest import MODEL_CONTEXT
 from .conftest import MODEL_DATA
 
 FIT_RTOL = 1e-4
@@ -33,7 +35,7 @@ SPREADING_PRESSURE_CASES = [
 def make_fit_case(name):
     parameters = dict(MODEL_DATA[name]['test_parameters'])
     parameters.update(FIT_PARAMETER_OVERRIDES.get(name, {}))
-    reference = models.get_isotherm_model(name, parameters=parameters)
+    reference = models.get_isotherm_model(name, parameters=parameters, **MODEL_CONTEXT.get(name, {}))
     native_input = numpy.geomspace(*FIT_DOMAINS[name], 64)
     held_input = numpy.sqrt(native_input[:-1] * native_input[1:])
     response = getattr(reference, reference.calculates)(native_input)
@@ -47,6 +49,7 @@ def make_fitting_model(reference, pressure, loading):
         reference.name,
         pressure_range=(min(pressure), max(pressure)),
         loading_range=(min(loading), max(loading)),
+        temperature=reference.temperature,
     )
     # A deterministic non-exact guess exercises recovery, not just solver execution.
     guess = {key: value * (1.2 if index % 2 == 0 else 0.8) for index, (key, value) in enumerate(reference.params.items())}
@@ -90,6 +93,43 @@ def calculate_fit_rmse(model, pressure, loading):
 class TestIsothermModels:
     """Test the isotherm models."""
 
+    @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
+    @pytest.mark.parametrize('temperature', [77.35, 298.15])
+    def test_models_temperature_round_trip(self, m_name, temperature):
+        parameters = MODEL_DATA[m_name]['test_parameters']
+        model = models.get_isotherm_model(m_name, parameters=parameters, temperature=temperature)
+        assert model.temperature == temperature
+        assert model.rt == pytest.approx(gas_constant * temperature, rel=1e-14)
+        assert model.to_dict()['temperature'] == temperature
+        restored = models.model_from_dict(model.to_dict())
+        assert restored.temperature == temperature
+        pressure = numpy.array([0.1, 0.3, 0.8])
+        numpy.testing.assert_allclose(restored.loading(pressure), model.loading(pressure), rtol=1e-14)
+        reference = models.get_isotherm_model(m_name, parameters=parameters)
+        reference.__init_parameters__({'temperature': temperature})
+        numpy.testing.assert_allclose(model.loading(pressure), reference.loading(pressure), rtol=1e-14)
+        guess = model.initial_guess(pressure, model.loading(pressure))
+        energy_parameter, factor = ('Ea', numpy.exp(1)) if m_name == 'ChemiPhysisorption' else ('e', 1)
+        assert guess[energy_parameter] == pytest.approx(gas_constant * temperature * factor)
+
+    @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
+    @pytest.mark.parametrize('method, args', [
+        ('loading', (0.5,)),
+        ('pressure', (1.0,)),
+        ('spreading_pressure', (0.5,)),
+        ('initial_guess', (numpy.array([0.1, 0.5]), numpy.array([1.0, 2.0]))),
+    ])
+    def test_models_missing_temperature(self, m_name, method, args):
+        model = models.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
+        with pytest.raises(pgEx.ParameterError, match='temperature'):
+            getattr(model, method)(*args)
+
+    @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
+    @pytest.mark.parametrize('temperature', [0, -1, numpy.nan, numpy.inf, 'invalid'])
+    def test_models_invalid_temperature(self, m_name, temperature):
+        with pytest.raises(pgEx.ParameterError, match='temperature'):
+            models.get_isotherm_model(m_name, temperature=temperature)
+
     def test_check_functions(self):
         """Test the model checking functions."""
         assert models.is_model("Henry")
@@ -115,7 +155,7 @@ class TestIsothermModels:
     def test_models_default_guess(self, m_name):
         """Test each model's default guess function."""
 
-        model = models.get_isotherm_model(m_name)
+        model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
         exp_guess = MODEL_DATA[m_name]['initial_guess']
         def_guess = model.initial_guess(1, 1)
         for param in def_guess:
@@ -125,7 +165,7 @@ class TestIsothermModels:
     def test_models_loading(self, m_name):
         """Test each model's loading function."""
 
-        model = models.get_isotherm_model(m_name)
+        model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
         model.params = MODEL_DATA[m_name]['test_parameters']
         test_values = MODEL_DATA[m_name]['test_values']
 
@@ -136,7 +176,7 @@ class TestIsothermModels:
     def test_models_pressure(self, m_name):
         """Test each model's pressure function."""
 
-        model = models.get_isotherm_model(m_name)
+        model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
         model.params = MODEL_DATA[m_name]['test_parameters']
         test_values = MODEL_DATA[m_name]['test_values']
 
@@ -147,7 +187,7 @@ class TestIsothermModels:
     def test_models_s_pressure(self, m_name):
         """Test each model's spreading pressure function."""
 
-        model = models.get_isotherm_model(m_name)
+        model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
         model.params = MODEL_DATA[m_name]['test_parameters']
         test_values = MODEL_DATA[m_name]['test_values']
 
@@ -156,14 +196,14 @@ class TestIsothermModels:
 
     @pytest.mark.parametrize('m_name', ['Virial', 'FHVST', 'WVST'])
     def test_models_spreading_pressure_unsupported(self, m_name):
-        model = models.get_isotherm_model(m_name)
+        model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
         with pytest.raises(NotImplementedError):
             model.spreading_pressure(1)
 
     @pytest.mark.parametrize('m_name, overrides', SPREADING_PRESSURE_CASES)
     def test_models_s_pressure_integral(self, m_name, overrides):
         parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
-        model = models.get_isotherm_model(m_name, parameters=parameters)
+        model = models.get_isotherm_model(m_name, parameters=parameters, **MODEL_CONTEXT.get(m_name, {}))
         pressure = numpy.geomspace(*FIT_DOMAINS[m_name], 12)
 
         for p in pressure:
@@ -175,7 +215,7 @@ class TestIsothermModels:
     @pytest.mark.parametrize('m_name, overrides', SPREADING_PRESSURE_CASES)
     def test_models_s_pressure_derivative(self, m_name, overrides):
         parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
-        model = models.get_isotherm_model(m_name, parameters=parameters)
+        model = models.get_isotherm_model(m_name, parameters=parameters, **MODEL_CONTEXT.get(m_name, {}))
         pressure = numpy.geomspace(*FIT_DOMAINS[m_name], 12)
         step = 1e-5
 
@@ -260,7 +300,7 @@ class TestIsothermModels:
     @pytest.mark.parametrize('m_name, overrides, capacity, saturation_pressure', ANALYTICAL_INVERSE_CASES)
     def test_models_analytical_inverse_round_trip(self, m_name, overrides, capacity, saturation_pressure, caplog):
         parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
-        model = models.get_isotherm_model(m_name, parameters=parameters)
+        model = models.get_isotherm_model(m_name, parameters=parameters, **MODEL_CONTEXT.get(m_name, {}))
         assert model.pressure(0.0) == 0.0
         if capacity == 0:
             numpy.testing.assert_array_equal(model.pressure(numpy.zeros((2, 3))), numpy.zeros((2, 3)))
@@ -286,7 +326,7 @@ class TestIsothermModels:
     @pytest.mark.parametrize('m_name, overrides, capacity, saturation_pressure', ANALYTICAL_INVERSE_CASES)
     def test_models_analytical_inverse_invalid_loading(self, m_name, overrides, capacity, saturation_pressure, caplog):
         parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
-        model = models.get_isotherm_model(m_name, parameters=parameters)
+        model = models.get_isotherm_model(m_name, parameters=parameters, **MODEL_CONTEXT.get(m_name, {}))
         invalid = [-1.0, numpy.nan, numpy.inf, -numpy.inf]
         if numpy.isfinite(capacity):
             invalid.append(capacity + max(1.0, capacity))

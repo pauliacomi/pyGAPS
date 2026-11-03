@@ -165,6 +165,38 @@ differences exist:
   the requested data will have to be computed using numerical methods. Depending
   on the model, the minimisation may or may not converge.
 
+Temperature-dependent models
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+DR, DA and ChemiPhysisorption require an explicit temperature to evaluate or
+fit their equations. A ``ModelIsotherm`` supplies its temperature in Kelvin,
+regardless of the temperature unit used in its metadata. This applies both
+when fitting data and when attaching a model instance, including models read
+from older files.
+
+For standalone models, pass ``temperature`` in Kelvin:
+
+.. code:: python
+
+    model = pgm.get_isotherm_model(
+        'DR',
+        parameters={'n_m': 10, 'e': 2000},
+        temperature=77.35,
+    )
+    restored = pgm.model_from_dict(model.to_dict())
+
+Model dictionaries preserve this temperature outside the fitted parameters.
+An uninitialized model can still be constructed, but temperature-dependent
+evaluation or guessing raises ``ParameterError`` until a finite positive
+temperature is supplied. The previous implicit assumption ``RT=1000`` is no
+longer used.
+
+When an attached model has a different temperature, pyGAPS warns and uses the
+owning isotherm's temperature. Temperature-dependent instances are shallow-copied
+when attached, so changing the context does not alter another isotherm using
+the same original instance. Fitted parameter dictionaries remain shared.
+
+
 Analytical pressure inverses
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

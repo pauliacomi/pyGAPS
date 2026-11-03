@@ -215,7 +215,8 @@ def get_isotherm_model(model_name: str, **params: dict):
     model_name : str
         The name of the requested model.
     params : dict
-        Parameters to instantiate the model with.
+        Parameters to instantiate the model with. Temperature-dependent models
+        accept ``temperature`` in Kelvin, outside the fitted ``parameters``.
 
     Returns
     -------

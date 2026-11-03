@@ -1,7 +1,6 @@
 """ChemiPhysisorption (CP) isotherm model."""
 
 import numpy
-from scipy import constants
 from scipy import integrate
 from scipy import optimize
 
@@ -66,11 +65,7 @@ class ChemiPhysisorption(IsothermBaseModel):
         (0.0, numpy.inf),
         (0.0, numpy.inf),
     )
-    rt = 1000
-
-    def __init_parameters__(self, params):
-        """Initialise model parameters from isotherm data."""
-        self.rt = constants.gas_constant * params['temperature']
+    requires_temperature = True
 
     def loading(self, pressure):
         """
