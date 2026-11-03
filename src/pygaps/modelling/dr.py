@@ -52,7 +52,7 @@ class DR(IsothermBaseModel):
     param_names = ("n_m", "e")
     param_default_bounds = (
         (0, numpy.inf),
-        (0, numpy.inf),
+        (1e-6, numpy.inf),
     )
     requires_temperature = True
 

@@ -42,8 +42,8 @@ class Quadratic(IsothermBaseModel):
     param_names = ("n_m", "Ka", "Kb")
     param_default_bounds = (
         (0.0, numpy.inf),
-        (-numpy.inf, numpy.inf),
-        (-numpy.inf, numpy.inf),
+        (0.0, numpy.inf),
+        (0.0, numpy.inf),
     )
 
     def loading(self, pressure):

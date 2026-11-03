@@ -148,6 +148,27 @@ any selected candidate raises ``ParameterError``. For example, this supplies
         param_guess={'n_m': 5},
     )
 
+Default fitting bounds restrict TemkinApprox's interaction parameter to
+``[-1, 3]`` (nondecreasing loading), Quadratic equilibrium constants to
+nonnegative values, and DA's exponent to ``[1, 6]``. DA starts with an exponent
+guess of two.
+
+Singular endpoints are excluded using small numerical margins:
+
+- FHVST ``a1v >= -1 + 1e-6``;
+- WVST ``L1v, Lv1 >= 1e-6``;
+- Freundlich ``m >= 1e-6`` and all Toth exponents ``t >= 1e-6`` (including
+  DSToth and ChemiPhysisorption);
+- DR/DA ``e >= 1e-6`` J/mol;
+- Virial ``K >= 1e-12`` in the current loading/pressure units.
+
+These margins are numerical safeguards, not physical minimum values, and do
+not guarantee good conditioning near a bound. In particular, Virial's margin
+is unit-dependent. Explicit ``param_bounds`` overrides remain available; they
+can also permit nonphysical or singular regions, so use them with care.
+Bounds apply to fitting, not validation of directly supplied model parameters.
+BET/GAB and JensenSeaton bounds are unchanged.
+
 Virial fits require at least three measured points below half the maximum
 observed loading. The former ``optimization_params={'add_point': True}``
 option is deprecated and ignored with a logger warning from Virial: synthetic

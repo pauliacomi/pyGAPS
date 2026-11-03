@@ -134,7 +134,7 @@ MODEL_DATA = {
         'initial_guess': {
             'e': 1000,
             'n_m': 1.1,
-            'm': 1,
+            'm': 2,
         },
         'test_parameters': {
             'e': 3000,
@@ -358,7 +358,6 @@ FIT_DOMAINS = {
 }
 
 FIT_PARAMETER_OVERRIDES = {
-    'DA': {'m': 2.5},  # Keep the perturbed guess inside the exponent bounds.
     'DSToth': {'K1': 0.2, 'K2': 5},  # Separate the sites for identifiable recovery.
     'ChemiPhysisorption': {'K1': 0.2, 'K2': 5, 'Ea': 1000},  # Resolve both curve contributions at RT=1000.
 }

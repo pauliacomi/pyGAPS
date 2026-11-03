@@ -45,7 +45,7 @@ class Virial(IsothermBaseModel):
     calculates = 'pressure'
     param_names = ("K", "A", "B", "C")
     param_default_bounds = (
-        (0, numpy.inf),
+        (1e-12, numpy.inf),
         (-numpy.inf, numpy.inf),
         (-numpy.inf, numpy.inf),
         (-numpy.inf, numpy.inf),

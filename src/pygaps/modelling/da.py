@@ -55,8 +55,8 @@ class DA(IsothermBaseModel):
     param_names = ("n_m", "e", "m")
     param_default_bounds = (
         (0, numpy.inf),
-        (0, numpy.inf),
-        (1, 3),
+        (1e-6, numpy.inf),
+        (1, 6),
     )
     requires_temperature = True
 
@@ -158,6 +158,6 @@ class DA(IsothermBaseModel):
             Dictionary of initial guesses for the parameters.
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
-        guess = {"n_m": saturation_loading, "e": -self.minus_rt, "m": 1}
+        guess = {"n_m": saturation_loading, "e": -self.minus_rt, "m": 2}
         guess = self.initial_guess_bounds(guess)
         return guess

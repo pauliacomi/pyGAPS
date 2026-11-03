@@ -60,7 +60,7 @@ class ChemiPhysisorption(IsothermBaseModel):
     param_default_bounds = (
         (0.0, numpy.inf),
         (0.0, numpy.inf),
-        (0.0, numpy.inf),
+        (1e-6, numpy.inf),
         (0.0, numpy.inf),
         (0.0, numpy.inf),
         (0.0, numpy.inf),

@@ -130,6 +130,30 @@ class TestIsothermModels:
         with pytest.raises(pgEx.ParameterError, match='temperature'):
             models.get_isotherm_model(m_name, temperature=temperature)
 
+    @pytest.mark.parametrize('m_name, overrides', [
+        ('TemkinApprox', {'tht': -0.8}),
+        ('DA', {'m': 4.0}),
+    ])
+    def test_models_fit_extended_physical_regime(self, m_name, overrides):
+        parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
+        context = MODEL_CONTEXT.get(m_name, {})
+        reference = models.get_isotherm_model(m_name, parameters=parameters, **context)
+        pressure = numpy.geomspace(*FIT_DOMAINS[m_name], 64)
+        loading = reference.loading(pressure)
+        model = models.get_isotherm_model(
+            m_name, pressure_range=(min(pressure), max(pressure)),
+            loading_range=(min(loading), max(loading)), **context,
+        )
+        guess = model.initial_guess(pressure, loading)
+        for parameter in overrides:
+            lower, upper = model.param_bounds[parameter]
+            assert lower < guess[parameter] < upper
+        model.fit(pressure, loading, guess, optimization_params={'max_nfev': 2000})
+        held_pressure = numpy.sqrt(pressure[:-1] * pressure[1:])
+        numpy.testing.assert_allclose(model.loading(held_pressure), reference.loading(held_pressure), rtol=FIT_RTOL, atol=FIT_ATOL)
+        for parameter in overrides:
+            assert model.params[parameter] == pytest.approx(parameters[parameter], rel=FIT_RTOL)
+
     def test_check_functions(self):
         """Test the model checking functions."""
         assert models.is_model("Henry")

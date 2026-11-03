@@ -44,7 +44,7 @@ class TemkinApprox(IsothermBaseModel):
     param_default_bounds = (
         (0, numpy.inf),
         (0, numpy.inf),
-        (0, numpy.inf),
+        (-1, 3),
     )
 
     def loading(self, pressure):
