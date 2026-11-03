@@ -92,7 +92,9 @@ class Freundlich(IsothermBaseModel):
             Pressure at specified loading.
 
         """
-        return (loading / self.params['K']) ** self.params['m']
+        K = self.params['K']
+        m = self.params['m']
+        return self._pressure_from_loading(loading, lambda n: (n / K) ** m, capacity=numpy.inf if K > 0 and m > 0 else 0)
 
     def spreading_pressure(self, pressure):
         r"""

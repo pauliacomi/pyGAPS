@@ -80,7 +80,11 @@ class Toth(IsothermBaseModel):
         n_m = self.params["n_m"]
         K = self.params["K"]
         t = self.params["t"]
-        return (loading / (n_m * K)) / (1 - (loading / n_m) ** t) ** (1 / t)
+        return self._pressure_from_loading(
+            loading,
+            lambda n: (n / (n_m * K)) / (-numpy.expm1(t * numpy.log(n / n_m))) ** (1 / t),
+            capacity=n_m if K > 0 and t > 0 else 0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""

@@ -79,15 +79,11 @@ class GAB(IsothermBaseModel):
         C = self.params['C']
         K = self.params['K']
 
-        x = loading * (1 - C) * K**2
-        y = (loading * (C - 2) - nm * C) * K
-
-        res = (-y - numpy.sqrt(y**2 - 4 * x * loading)) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, n * (C - 1) * K**2, (nm * C + n * (2 - C)) * K),
+            capacity=numpy.inf if nm > 0 and C > 0 and K > 0 else 0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""

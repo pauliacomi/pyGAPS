@@ -90,15 +90,12 @@ class DSLangmuir(IsothermBaseModel):
         nm2 = self.params['n_m2']
         K2 = self.params['K2']
 
-        x = (nm1 + nm2 - loading) * K1 * K2
-        y = nm1 * K1 + nm2 * K2 - loading * (K1 + K2)
-
-        res = (-y + numpy.sqrt(y**2 - 4 * x * (-loading))) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        capacity = (nm1 if K1 > 0 else 0) + (nm2 if K2 > 0 else 0)
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, (nm1 + nm2 - n) * K1 * K2, nm1 * K1 + nm2 * K2 - n * (K1 + K2)),
+            capacity=capacity,
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.

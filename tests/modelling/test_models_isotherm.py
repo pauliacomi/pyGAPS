@@ -1,5 +1,7 @@
 """Check model equations against historical references and quantify synthetic fits."""
 
+import logging
+
 import numpy
 import pytest
 from scipy.integrate import quad
@@ -7,6 +9,7 @@ from scipy.integrate import quad
 import pygaps.modelling as models
 import pygaps.utilities.exceptions as pgEx
 
+from .conftest import ANALYTICAL_INVERSE_CASES
 from .conftest import FIT_DOMAINS
 from .conftest import FIT_PARAMETER_OVERRIDES
 from .conftest import MODEL_DATA
@@ -253,6 +256,56 @@ class TestIsothermModels:
         scalar_inverse = model.pressure(float(predicted_loading[len(held_input) // 2]))
         assert numpy.isscalar(scalar_inverse)
         numpy.testing.assert_allclose(scalar_inverse, held_input[len(held_input) // 2], rtol=FIT_RTOL, atol=FIT_ATOL)
+
+    @pytest.mark.parametrize('m_name, overrides, capacity, saturation_pressure', ANALYTICAL_INVERSE_CASES)
+    def test_models_analytical_inverse_round_trip(self, m_name, overrides, capacity, saturation_pressure, caplog):
+        parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
+        model = models.get_isotherm_model(m_name, parameters=parameters)
+        assert model.pressure(0.0) == 0.0
+        if capacity == 0:
+            numpy.testing.assert_array_equal(model.pressure(numpy.zeros((2, 3))), numpy.zeros((2, 3)))
+        else:
+            maximum = 0.999 * capacity if numpy.isfinite(capacity) else 1000
+            loading = numpy.geomspace(maximum * 1e-12, maximum, 24).reshape(4, 6)
+            pressure = model.pressure(loading)
+
+            assert pressure.shape == loading.shape
+            assert numpy.isfinite(pressure).all() and (pressure > 0).all()
+            numpy.testing.assert_allclose(model.loading(pressure), loading, rtol=1e-10, atol=0)
+            scalar = model.pressure(float(loading[2, 3]))
+            assert numpy.isscalar(scalar)
+            assert scalar == pytest.approx(pressure[2, 3], rel=1e-12)
+            assert model.pressure(numpy.array(loading[2, 3])) == pytest.approx(scalar, rel=1e-12)
+
+        if numpy.isfinite(capacity):
+            assert model.pressure(float(capacity)) == saturation_pressure
+            numpy.testing.assert_array_equal(model.pressure([0.0, capacity]), [0.0, saturation_pressure])
+        assert model.pressure(numpy.empty((0, 2))).shape == (0, 2)
+        assert not caplog.records
+
+    @pytest.mark.parametrize('m_name, overrides, capacity, saturation_pressure', ANALYTICAL_INVERSE_CASES)
+    def test_models_analytical_inverse_invalid_loading(self, m_name, overrides, capacity, saturation_pressure, caplog):
+        parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
+        model = models.get_isotherm_model(m_name, parameters=parameters)
+        invalid = [-1.0, numpy.nan, numpy.inf, -numpy.inf]
+        if numpy.isfinite(capacity):
+            invalid.append(capacity + max(1.0, capacity))
+        with caplog.at_level(logging.WARNING, logger='pygaps'):
+            for value in invalid:
+                caplog.clear()
+                assert numpy.isnan(model.pressure(value))
+                assert len(caplog.records) == 1
+                assert model.name in caplog.records[0].message and 'NaN' in caplog.records[0].message
+
+            caplog.clear()
+            valid = 0.5 * min(capacity, 1.0)
+            expected = model.pressure(valid)
+            loading = numpy.array([[0.0, invalid[0]], [valid, invalid[-1]]])
+            actual = model.pressure(loading)
+            assert actual.shape == loading.shape
+            numpy.testing.assert_allclose(actual[:, 0], [0.0, expected], rtol=1e-12, atol=0)
+            assert numpy.isnan(actual[:, 1]).all()
+            assert len(caplog.records) == 1
 
     @pytest.mark.parametrize('m_name', ['Henry', 'Virial'])
     def test_models_fit_exhausted_budget(self, m_name):

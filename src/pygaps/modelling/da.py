@@ -108,7 +108,12 @@ class DA(IsothermBaseModel):
         nm = self.params['n_m']
         e = self.params['e']
         m = self.params['m']
-        return numpy.exp(e / self.minus_rt * numpy.power(-numpy.log(loading / nm), 1 / m))
+        return self._pressure_from_loading(
+            loading,
+            lambda n: numpy.exp(e / self.minus_rt * numpy.power(-numpy.log(n / nm), 1 / m)),
+            capacity=nm if e > 0 and m > 0 and self.minus_rt < 0 else 0,
+            saturation_pressure=1.0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""

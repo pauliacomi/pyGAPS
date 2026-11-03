@@ -123,6 +123,42 @@ class IsothermBaseModel(abc.ABC):
             Pressure at specified loading.
         """
 
+    def _pressure_from_loading(self, loading, calculate, capacity=numpy.inf, saturation_pressure=numpy.inf):
+        """Evaluate an inverse, handling zero, saturation and invalid elements before calculation."""
+        loading = numpy.asarray(loading, dtype=float)
+        valid = numpy.isfinite(loading) & (loading >= 0) & (loading <= capacity)
+        pressure = numpy.full(loading.shape, numpy.nan)
+        pressure[valid & (loading == 0)] = 0.0
+        saturated = valid & (loading > 0) & (loading == capacity)
+        pressure[saturated] = saturation_pressure
+        interior = valid & (loading > 0) & (loading < capacity)
+
+        if numpy.any(interior):
+            with numpy.errstate(divide='ignore', invalid='ignore', over='ignore', under='ignore'):
+                pressure[interior] = calculate(loading[interior])
+        failed = interior & (~numpy.isfinite(pressure) | (pressure <= 0))
+        pressure[failed] = numpy.nan
+        if numpy.any(~valid | failed):
+            logger.warning(
+                f"{self.name} pressure cannot be calculated for invalid loading values "
+                "or values without a finite positive inverse; returning NaN for those elements."
+            )
+        return pressure.item() if pressure.ndim == 0 else pressure
+
+    @staticmethod
+    def _positive_quadratic_root(loading, a, b):
+        """Solve a*p**2 + b*p - loading = 0 without cancellation, including a=0."""
+        scale = numpy.maximum(numpy.maximum(numpy.abs(a), numpy.abs(b)), loading)
+        a = a / scale
+        b = b / scale
+        loading = loading / scale
+        discriminant = numpy.sqrt(b**2 + 4 * a * loading)
+        return numpy.where(
+            b >= 0,
+            2 * loading / (b + discriminant),
+            (discriminant - b) / (2 * a),
+        )
+
     @abc.abstractmethod
     def spreading_pressure(self, pressure: float) -> float:
         """

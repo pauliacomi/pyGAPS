@@ -102,7 +102,12 @@ class DR(IsothermBaseModel):
         """
         nm = self.params['n_m']
         e = self.params['e']
-        return numpy.exp(e / self.minus_rt * numpy.sqrt(-numpy.log(loading / nm)))
+        return self._pressure_from_loading(
+            loading,
+            lambda n: numpy.exp(e / self.minus_rt * numpy.sqrt(-numpy.log(n / nm))),
+            capacity=nm if e > 0 and self.minus_rt < 0 else 0,
+            saturation_pressure=1.0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""

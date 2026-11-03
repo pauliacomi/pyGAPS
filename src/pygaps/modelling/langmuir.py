@@ -123,7 +123,9 @@ class Langmuir(IsothermBaseModel):
         float
             Pressure at specified loading.
         """
-        return loading / (self.params["K"] * (self.params["n_m"] - loading))
+        K = self.params["K"]
+        nm = self.params["n_m"]
+        return self._pressure_from_loading(loading, lambda n: n / (K * (nm - n)), capacity=nm if K > 0 else 0)
 
     def spreading_pressure(self, pressure):
         r"""

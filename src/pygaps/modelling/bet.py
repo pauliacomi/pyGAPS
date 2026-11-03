@@ -153,14 +153,12 @@ class BET(IsothermBaseModel):
         N = self.params['N']
         C = self.params['C']
 
-        x = loading * N * (N - C)
-        y = loading * C - 2 * loading * N - nm * C
-        res = (-y - numpy.sqrt(y**2 - 4 * x * loading)) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        capacity = (nm if N == 0 else numpy.inf) if nm > 0 and C > 0 and N >= 0 else 0
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, n * N * (C - N), nm * C + n * (2 * N - C)),
+            capacity=capacity,
+        )
 
     def spreading_pressure(self, pressure):
         r"""

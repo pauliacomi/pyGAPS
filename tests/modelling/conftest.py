@@ -357,3 +357,42 @@ FIT_PARAMETER_OVERRIDES = {
     'DSToth': {'K1': 0.2, 'K2': 5},  # Separate the sites for identifiable recovery.
     'ChemiPhysisorption': {'K1': 0.2, 'K2': 5, 'Ea': 1000},  # Resolve both curve contributions at RT=1000.
 }
+
+# Model, parameter overrides, effective loading capacity, pressure at capacity.
+ANALYTICAL_INVERSE_CASES = [
+    ('Henry', {}, float('inf'), float('inf')),
+    ('Langmuir', {}, 5, float('inf')),
+    ('DSLangmuir', {}, 6, float('inf')),
+    ('BET', {}, float('inf'), float('inf')),
+    ('GAB', {}, float('inf'), float('inf')),
+    ('Freundlich', {}, float('inf'), float('inf')),
+    ('DA', {}, 10, 1),
+    ('DR', {}, 10, 1),
+    ('Quadratic', {}, 20, float('inf')),
+    ('Toth', {}, 5, float('inf')),
+    ('BET', {'N': 0}, 10, float('inf')),
+    ('BET', {'C': 0.05}, float('inf'), float('inf')),
+    ('BET', {'C': 0.01}, float('inf'), float('inf')),
+    ('GAB', {'C': 1}, float('inf'), float('inf')),
+    ('GAB', {'C': 0.5}, float('inf'), float('inf')),
+    ('Quadratic', {'Kb': 0}, 10, float('inf')),
+    ('Quadratic', {'Ka': 0}, 20, float('inf')),
+    ('DSLangmuir', {'K2': 0}, 5, float('inf')),
+    ('DSLangmuir', {'K1': 0}, 1, float('inf')),
+    ('DSLangmuir', {'n_m2': 0}, 5, float('inf')),
+    ('Toth', {'t': 0.5}, 5, float('inf')),
+    ('Henry', {'K': 0}, 0, 0),
+    ('Langmuir', {'K': 0}, 0, 0),
+    ('Langmuir', {'n_m': 0}, 0, 0),
+    ('DSLangmuir', {'K1': 0, 'K2': 0}, 0, 0),
+    ('BET', {'C': 0}, 0, 0),
+    ('GAB', {'K': 0}, 0, 0),
+    ('GAB', {'C': 0}, 0, 0),
+    ('Freundlich', {'K': 0}, 0, 0),
+    ('Quadratic', {'Ka': 0, 'Kb': 0}, 0, 0),
+    ('Toth', {'K': 0}, 0, 0),
+    ('Toth', {'t': 0}, 0, 0),
+    ('Freundlich', {'m': 0}, 0, 0),
+    ('DA', {'e': 0}, 0, 0),
+    ('DR', {'e': 0}, 0, 0),
+]

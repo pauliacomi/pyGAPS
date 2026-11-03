@@ -86,15 +86,12 @@ class Quadratic(IsothermBaseModel):
         Ka = self.params['Ka']
         Kb = self.params['Kb']
 
-        x = (loading - 2 * nm) * Kb
-        y = (loading - nm) * Ka
-
-        res = (-y - numpy.sqrt(y**2 - 4 * x * loading)) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        capacity = 2 * nm if Kb != 0 else nm if Ka != 0 else 0
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, (2 * nm - n) * Kb, (nm - n) * Ka),
+            capacity=capacity,
+        )
 
     def spreading_pressure(self, pressure):
         r"""

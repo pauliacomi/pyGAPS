@@ -165,6 +165,28 @@ differences exist:
   the requested data will have to be computed using numerical methods. Depending
   on the model, the minimisation may or may not converge.
 
+Analytical pressure inverses
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For models with an analytical pressure inverse (Henry, Langmuir, DSLangmuir,
+BET, GAB, Freundlich, DA, DR, Quadratic and Toth), negative, non-finite or
+unattainable loadings return ``NaN`` and emit a pyGAPS logger warning. For array
+inputs, only invalid elements become ``NaN``; valid elements are still evaluated
+and the input shape is preserved. Scalar inputs return a scalar.
+
+Zero loading returns zero pressure. At a positive finite capacity reached only
+as pressure tends to infinity, the inverse returns ``+inf`` without a warning.
+DA and DR instead reach their capacity at a relative pressure of one, which
+remains their inverse value at capacity. Above capacity, all these inverses
+return ``NaN`` with a warning.
+
+Capacity is determined by the model parameters, not the range of fitted data.
+For example, a DSLangmuir site with zero affinity contributes no capacity, BET
+with ``N=0`` has the finite Langmuir capacity, and Quadratic with ``Kb=0`` has
+capacity ``n_m`` rather than ``2*n_m``. If all adsorption contributions vanish,
+only zero loading can be inverted. Numerical pressure inverses do not yet
+share this contract.
+
 
 .. _modelling-compare:
 

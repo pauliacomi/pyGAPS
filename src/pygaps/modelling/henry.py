@@ -83,7 +83,8 @@ class Henry(IsothermBaseModel):
         float
             Pressure at specified loading.
         """
-        return loading / self.params["K"]
+        K = self.params["K"]
+        return self._pressure_from_loading(loading, lambda n: n / K, capacity=numpy.inf if K > 0 else 0)
 
     def spreading_pressure(self, pressure):
         r"""
