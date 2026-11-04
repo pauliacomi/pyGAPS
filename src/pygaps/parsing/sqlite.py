@@ -861,6 +861,8 @@ def isotherm_to_db(
     for key in iso_dict:
         # Deal with bools
         val = iso_dict[key]
+        if key == 'pressure_unit' and val is None and isotherm.pressure_mode.startswith('relative'):
+            continue
         if isinstance(val, bool):
             val = 'TRUE' if val else 'FALSE'
         cursor.execute(
