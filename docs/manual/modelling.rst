@@ -148,6 +148,10 @@ any selected candidate raises ``ParameterError``. For example, this supplies
         param_guess={'n_m': 5},
     )
 
+Fitting evaluates trial parameters without changing the original model's
+parameter dictionary. Parameters and RMSE are updated only after optimization
+succeeds; failed optimization leaves their previous values intact.
+
 
 
 

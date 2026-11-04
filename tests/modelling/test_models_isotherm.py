@@ -93,6 +93,33 @@ def calculate_fit_rmse(model, pressure, loading):
 class TestIsothermModels:
     """Test the isotherm models."""
 
+    @pytest.mark.parametrize('m_name', ['Langmuir', 'FHVST', 'Virial'])
+    def test_models_failed_fit_preserves_state(self, m_name):
+        reference, pressure, loading, held = make_fit_case(m_name)
+        model, guess = make_fitting_model(reference, pressure, loading)
+        model.params = dict(reference.params)
+        model.rmse = 0.123
+        original_parameters = model.params
+        before = model.to_dict()
+
+        def jacobian(parameters, *args):
+            assert model.to_dict() == before
+            raise ValueError('failure during trial evaluation')
+
+        for options in ({'max_nfev': 2}, {'jac': jacobian}):
+            with pytest.raises(pgEx.CalculationError):
+                model.fit(pressure, loading, guess, optimization_params=options)
+            assert model.params is original_parameters
+            assert model.to_dict() == before
+
+        model.fit(pressure, loading, guess, optimization_params={'max_nfev': 2000})
+        assert model.params is original_parameters
+        assert model.rmse < FIT_RTOL
+        numpy.testing.assert_allclose(
+            getattr(model, model.calculates)(held), getattr(reference, reference.calculates)(held),
+            rtol=FIT_RTOL, atol=FIT_ATOL,
+        )
+
     @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
     @pytest.mark.parametrize('temperature', [77.35, 298.15])
     def test_models_temperature_round_trip(self, m_name, temperature):

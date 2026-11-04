@@ -1,6 +1,7 @@
 """Base class for all isotherm models."""
 
 import abc
+from copy import copy
 
 import numpy
 from scipy import constants
@@ -389,7 +390,8 @@ class IsothermBaseModel(abc.ABC):
         """
         Fit model to data using nonlinear optimization with least squares loss function.
 
-        Resulting parameters are assigned to self.
+        Trial parameters are evaluated on an isolated model copy. Resulting
+        parameters and RMSE are assigned to self only after optimization succeeds.
 
         Parameters
         ----------
@@ -410,17 +412,19 @@ class IsothermBaseModel(abc.ABC):
         param_names = list(self.params)
         guess = numpy.array([param_guess[p] for p in param_names])
         bounds = [[self.param_bounds[p][0] for p in param_names], [self.param_bounds[p][1] for p in param_names]]
+        trial_model = copy(self)
+        trial_model.params = self.params.copy()
 
         if self.calculates == "loading":
-            fit_func_base = lambda pr, ld: self.loading(pr) - ld
+            fit_func_base = lambda pr, ld: trial_model.loading(pr) - ld
             model_range = self.loading_range[1] - self.loading_range[0]
         elif self.calculates == "pressure":
-            fit_func_base = lambda pr, ld: self.pressure(ld) - pr
+            fit_func_base = lambda pr, ld: trial_model.pressure(ld) - pr
             model_range = self.pressure_range[1] - self.pressure_range[0]
 
         def fit_func(x, pressure, loading):
             for i, _ in enumerate(param_names):
-                self.params[param_names[i]] = x[i]
+                trial_model.params[param_names[i]] = x[i]
             return fit_func_base(pressure, loading)
 
         fit_args = {
@@ -434,13 +438,14 @@ class IsothermBaseModel(abc.ABC):
             fit_args.update(optimization_params)
 
         opt_res = self.fit_leastsq(fit_args)
+        rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading)) / model_range
 
         # assign params
         for i, _ in enumerate(param_names):
             self.params[param_names[i]] = opt_res.x[i]
 
         # calculate RMSE
-        self.rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading)) / model_range
+        self.rmse = rmse
 
         if verbose:
             logger.info(f"Model {self.name} success, RMSE is {self.rmse:.3g}")

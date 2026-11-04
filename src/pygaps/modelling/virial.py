@@ -180,7 +180,8 @@ class Virial(IsothermBaseModel):
         """
         Fit model to data using nonlinear optimization with least squares loss function.
 
-        Resulting parameters are assigned to self.
+        Trial parameters are evaluated without changing model state. Resulting
+        parameters and RMSE are assigned to self only after optimization succeeds.
 
         Parameters
         ----------
@@ -233,9 +234,8 @@ class Virial(IsothermBaseModel):
             )
 
         def fit_func(x, L, ln_p_over_n):
-            for i, _ in enumerate(param_names):
-                self.params[param_names[i]] = x[i]
-            return self.params['C'] * L**3 + self.params['B'] * L**2 + self.params['A'] * L - numpy.log(self.params['K']) - ln_p_over_n
+            parameters = dict(zip(param_names, x))
+            return parameters['C'] * L**3 + parameters['B'] * L**2 + parameters['A'] * L - numpy.log(parameters['K']) - ln_p_over_n
 
         kwargs = {
             "fun": fit_func,  # fitting function
@@ -249,12 +249,13 @@ class Virial(IsothermBaseModel):
             kwargs.update(optimization_params)
 
         opt_res = self.fit_leastsq(kwargs)
+        rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading))
 
         # assign params
         for index, _ in enumerate(param_names):
             self.params[param_names[index]] = opt_res.x[index]
 
-        self.rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading))
+        self.rmse = rmse
 
         if verbose:
             from pygaps.graphing.calc_graphs import virial_plot
