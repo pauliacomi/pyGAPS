@@ -152,9 +152,6 @@ Fitting evaluates trial parameters without changing the original model's
 parameter dictionary. Parameters and RMSE are updated only after optimization
 succeeds; failed optimization leaves their previous values intact.
 
-
-
-
 Once the a ``ModelIsotherm`` is generated, it can be used as a regular
 ``PointIsotherm``, as it contains the same common methods. Some slight
 differences exist:

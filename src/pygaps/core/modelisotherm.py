@@ -208,6 +208,7 @@ class ModelIsotherm(BaseIsotherm):
 
         if process:
             _fit_pressure_bounds(self.model, pressure, notify=False)
+            fit_options = {}
             # Dictionary of parameters as a starting point for data fitting.
             if param_guess:
                 for param in param_guess.keys():
@@ -218,7 +219,14 @@ class ModelIsotherm(BaseIsotherm):
                 if len(param_guess) < len(self.model.param_names):
                     param_guess = {**self.model.initial_guess(pressure, loading), **param_guess}
             else:
-                param_guess = self.model.initial_guess(pressure, loading)
+                candidates = (
+                    [self.model.initial_guess(pressure, loading)]
+                    if 'x0' in (optimization_params or {})
+                    else self.model.initial_guess_candidates(pressure, loading)
+                )
+                param_guess = candidates[0]
+                if len(candidates) > 1 and 'x0' not in (optimization_params or {}):
+                    fit_options['initial_guesses'] = candidates
 
             # fit model to isotherm data
             self.model.fit(
@@ -227,6 +235,7 @@ class ModelIsotherm(BaseIsotherm):
                 param_guess,
                 optimization_params,
                 verbose,
+                **fit_options,
             )
 
         # Plot fit if verbose

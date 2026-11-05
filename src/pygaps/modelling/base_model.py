@@ -338,7 +338,12 @@ class IsothermBaseModel(abc.ABC):
 
     def initial_guess(self, pressure: "list[float]", loading: "list[float]"):
         """
-        Return initial guess for fitting.
+        Estimate capacity and affinity independently of observation order.
+
+        Capacity is 1.1 times the largest positive loading. A through-origin
+        slope from up to five lowest distinct positive pressures estimates the
+        Henry coefficient; dividing by capacity gives a Langmuir affinity.
+        Repeated pressures are averaged before selecting the low-pressure set.
 
         Parameters
         ----------
@@ -355,32 +360,69 @@ class IsothermBaseModel(abc.ABC):
             Langmuir calculated constant.
 
         """
-        # ensure arrays of at least 1 dimension
-        loading = numpy.atleast_1d(loading)
-        pressure = numpy.atleast_1d(pressure)
-
-        # remove invalid values in function
-        zero_values = ~numpy.logical_and(pressure > 0, loading > 0)
-        if any(zero_values):
-            pressure = pressure[~zero_values]
-            loading = loading[~zero_values]
-
-        # guess saturation loading to 10% more than highest loading
-        saturation_loading = 1.1 * max(loading)
-        # guess langmuir constant from the starting point
-        langmuir_k = loading[0] / pressure[0] / (saturation_loading - loading[0])
+        loading = numpy.atleast_1d(numpy.asarray(loading, dtype=float))
+        pressure = numpy.atleast_1d(numpy.asarray(pressure, dtype=float))
+        if pressure.ndim != 1 or loading.ndim != 1 or pressure.shape != loading.shape:
+            raise ParameterError("Initial guesses require matching one-dimensional pressure and loading arrays.")
+        valid = numpy.isfinite(pressure) & numpy.isfinite(loading) & (pressure > 0) & (loading > 0)
+        if not numpy.any(valid):
+            raise CalculationError(f"Cannot estimate {self.name} parameters without finite positive pressure/loading pairs.")
+        pressure, loading = pressure[valid], loading[valid]
+        saturation_loading = 1.1 * numpy.max(loading)
+        unique = numpy.unique(pressure)[:5]
+        means = numpy.array([numpy.mean(numpy.sort(loading[pressure == value])) for value in unique])
+        scaled_pressure = unique / unique[-1]
+        slope = numpy.dot(scaled_pressure, means) / numpy.dot(scaled_pressure, scaled_pressure) / unique[-1]
+        langmuir_k = slope / saturation_loading
 
         return saturation_loading, langmuir_k
 
-    def initial_guess_bounds(self, guess):
-        """Trim initial guess to the bounds."""
+    def initial_guess_bounds(self, guess, bounds=None):
+        """Move automatic guesses strictly inside feasible parameter bounds.
+
+        Parameters
+        ----------
+        guess : dict
+            Automatic guesses, modified in place.
+        bounds : dict, optional
+            Effective bounds; defaults to the model's stored bounds.
+
+        Returns
+        -------
+        dict
+            Guesses with a scale-aware interior margin.
+
+        Raises
+        ------
+        ParameterError
+            If no finite, strictly interior value is representable.
+        """
+        bounds = self.param_bounds if bounds is None else bounds
         for param, val in guess.items():
-            bounds = self.param_bounds[param]
-            if val < bounds[0]:
-                guess[param] = bounds[0]
-            if val > bounds[1]:
-                guess[param] = bounds[1]
+            lower, upper = bounds[param]
+            if not lower < upper or not numpy.isfinite(val):
+                raise ParameterError(f"Cannot construct an interior initial guess for {self.name} parameter {param}.")
+            if lower < val < upper:
+                continue
+            midpoint = lower / 2 + upper / 2 if numpy.isfinite(lower) and numpy.isfinite(upper) else None
+            if val <= lower:
+                margin = 1e-6 * (abs(lower) or min(abs(val), 1.0) or 1.0)
+                value = max(numpy.nextafter(lower, numpy.inf), lower + margin)
+                if midpoint is not None:
+                    value = min(value, midpoint)
+            else:
+                margin = 1e-6 * (abs(upper) or min(abs(val), 1.0) or 1.0)
+                value = min(numpy.nextafter(upper, -numpy.inf), upper - margin)
+                if midpoint is not None:
+                    value = max(value, midpoint)
+            if not numpy.isfinite(value) or not lower < value < upper:
+                raise ParameterError(f"No representable interior initial guess for {self.name} parameter {param}.")
+            guess[param] = value
         return guess
+
+    def initial_guess_candidates(self, pressure, loading):
+        """Return deterministic automatic starts; ordinary models use one."""
+        return [self.initial_guess(pressure, loading)]
 
     def fit(
         self,
@@ -389,6 +431,8 @@ class IsothermBaseModel(abc.ABC):
         param_guess: "list[float]",
         optimization_params: dict = None,
         verbose: bool = False,
+        *,
+        initial_guesses=None,
     ):
         """
         Fit model to data using nonlinear optimization with least squares loss function.
@@ -408,6 +452,9 @@ class IsothermBaseModel(abc.ABC):
             Custom parameters to pass to SciPy.optimize.least_squares.
         verbose : bool, optional
             Prints out extra information about steps taken.
+        initial_guesses : list of dict, optional
+            Automatic starting candidates. The successful result with lowest
+            optimizer cost is retained. An explicit optimizer x0 takes precedence.
 
         Raises
         ------
@@ -460,7 +507,42 @@ class IsothermBaseModel(abc.ABC):
                     f"{self.name} initial guess for {self.singularity_pressure_parameter} is outside "
                     "the fitting bounds required by the singularity pressure."
                 )
-        opt_res = self.fit_leastsq(fit_args)
+        candidates = [param_guess] if initial_guesses is None or 'x0' in (optimization_params or {}) else initial_guesses
+        if initial_guesses is not None and 'x0' not in (optimization_params or {}):
+            solver_bounds = fit_args['bounds']
+            lower, upper = (
+                (solver_bounds.lb, solver_bounds.ub)
+                if isinstance(solver_bounds, optimize.Bounds)
+                else solver_bounds
+            )
+            try:
+                lower = numpy.broadcast_to(numpy.asarray(lower, dtype=float), (len(param_names),))
+                upper = numpy.broadcast_to(numpy.asarray(upper, dtype=float), (len(param_names),))
+            except ValueError as err:
+                raise ParameterError("Optimizer bounds must match the model parameters.") from err
+            candidate_bounds = dict(zip(param_names, zip(lower, upper)))
+            candidates = [self.initial_guess_bounds(dict(candidate), candidate_bounds) for candidate in candidates]
+        results = []
+        failures = []
+        seen = set()
+        for candidate in candidates:
+            values = tuple(candidate[p] for p in param_names)
+            if values in seen:
+                continue
+            seen.add(values)
+            candidate_args = dict(fit_args)
+            if 'x0' not in (optimization_params or {}):
+                candidate_args['x0'] = numpy.array(values)
+            try:
+                results.append(self.fit_leastsq(candidate_args))
+            except CalculationError as err:
+                if len(candidates) == 1:
+                    raise
+                failures.append(str(err))
+                logger.warning(f"{self.name} automatic fit starting at {candidate} failed: {err}")
+        if not results:
+            raise CalculationError(f"All automatic starts for {self.name} failed:\n" + "\n".join(failures))
+        opt_res = min(results, key=lambda result: result.cost)
         rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading)) / model_range
 
         # assign params

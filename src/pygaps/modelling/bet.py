@@ -216,7 +216,4 @@ class BET(IsothermBaseModel):
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
         guess = {"n_m": saturation_loading, "C": langmuir_k, "N": 0.01}
-        guess = self.initial_guess_bounds(guess)
-        lower, upper = _fit_pressure_bounds(self, pressure, notify=False)['N']
-        guess['N'] = numpy.clip(guess['N'], lower, upper)
-        return guess
+        return self.initial_guess_bounds(guess, _fit_pressure_bounds(self, pressure, notify=False))

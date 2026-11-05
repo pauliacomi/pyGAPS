@@ -4,6 +4,7 @@ import numpy
 import pandas
 import pytest
 from pandas.testing import assert_series_equal
+from scipy.optimize import Bounds
 
 import pygaps
 import pygaps.modelling as pgm
@@ -50,6 +51,104 @@ class TestModelConvenience:
 @pytest.mark.core
 class TestModelIsotherm:
     """Test the ModelIsotherm class."""
+
+    def test_automatic_candidates_optimizer_bounds(self, isotherm_parameters, monkeypatch):
+        reference = pgm.get_isotherm_model('FHVST', parameters={'n_m': 30, 'K': 2, 'a1v': 0})
+        loading = numpy.geomspace(0.001, 24, 64)
+        pressure = reference.pressure(loading)
+        original = pgm.IsothermBaseModel.fit_leastsq
+        starts = []
+
+        def capture(model, args):
+            starts.append(args['x0'].copy())
+            return original(model, args)
+
+        monkeypatch.setattr(pgm.IsothermBaseModel, 'fit_leastsq', capture)
+        lower, upper = [0, 0, -0.1], [numpy.inf, numpy.inf, 0.1]
+        for bounds in ((lower, upper), Bounds(lower, upper)):
+            starts.clear()
+            fitted = pygaps.ModelIsotherm(
+                pressure=pressure, loading=loading, model='FHVST',
+                optimization_params={'bounds': bounds, 'max_nfev': 3000}, **isotherm_parameters,
+            )
+            assert len(starts) == 2
+            assert all(-0.1 < start[2] < 0.1 for start in starts)
+            numpy.testing.assert_allclose(fitted.model.pressure(loading), pressure, rtol=1e-5)
+        starts.clear()
+        positive = pgm.get_isotherm_model('FHVST', parameters={'n_m': 30, 'K': 2, 'a1v': 0.3})
+        pygaps.ModelIsotherm(
+            pressure=positive.pressure(loading), loading=loading, model='FHVST',
+            optimization_params={'bounds': ([0, 0, 0.2], [numpy.inf, numpy.inf, 0.4])},
+            **isotherm_parameters,
+        )
+        assert len(starts) == 2
+        assert all(0.2 < start[2] < 0.4 for start in starts)
+        starts.clear()
+        pgm.get_isotherm_model(
+            'FHVST', pressure_range=(min(pressure), max(pressure)),
+            loading_range=(min(loading), max(loading)),
+        ).fit(
+            pressure, loading, {'n_m': 30, 'K': 2, 'a1v': 0},
+            {'bounds': (lower, upper)},
+            initial_guesses=[
+                {'n_m': 30, 'K': 2, 'a1v': 1},
+                {'n_m': 30, 'K': 2, 'a1v': 2},
+            ],
+        )
+        assert len(starts) == 1
+        starts.clear()
+        pygaps.ModelIsotherm(
+            pressure=pressure, loading=loading, model='FHVST',
+            optimization_params={'bounds': (lower, upper), 'x0': [30, 2, 0]}, **isotherm_parameters,
+        )
+        assert len(starts) == 1
+        numpy.testing.assert_array_equal(starts[0], [30, 2, 0])
+
+    @pytest.mark.parametrize('name', ['Quadratic', 'ChemiPhysisorption', 'FHVST'])
+    def test_automatic_start_candidates(self, name, isotherm_parameters, monkeypatch):
+        parameters = dict(MODEL_DATA[name]['test_parameters'])
+        if name == 'ChemiPhysisorption':
+            parameters.update(K1=0.2, K2=5, Ea=1000)
+        context = MODEL_CONTEXT.get(name, {})
+        cases = {
+            'Quadratic': ({}, {'Ka': 3, 'Kb': 0.2}),
+            'ChemiPhysisorption': ({}, {'K1': 5, 'K2': 0.2}),
+            'FHVST': ({}, {'a1v': -0.5}),
+        }
+        for overrides in cases[name]:
+            reference = pgm.get_isotherm_model(name, parameters={**parameters, **overrides}, **context)
+            native = numpy.geomspace(0.001, 24 if name == 'FHVST' else 100, 64)
+            response = getattr(reference, reference.calculates)(native)
+            pressure, loading = (native, response) if reference.calculates == 'loading' else (response, native)
+            metadata = dict(isotherm_parameters)
+            if context:
+                metadata.update(temperature=context['temperature'], temperature_unit='K')
+            for noisy in (False, True):
+                observed = response.copy()
+                if noisy:
+                    observed *= 1 + numpy.random.default_rng(942).normal(0, 0.001, len(native))
+                p, n = (native, observed) if reference.calculates == 'loading' else (observed, native)
+                fitted = pygaps.ModelIsotherm(pressure=p[::-1], loading=n[::-1], model=name, **metadata)
+                predicted = getattr(fitted.model, reference.calculates)(native)
+                assert numpy.max(numpy.abs(predicted - response)) / numpy.ptp(response) < (0.005 if noisy else 1e-5)
+
+        reference = pgm.get_isotherm_model(name, parameters=parameters, **context)
+        calls = []
+        original = pgm.IsothermBaseModel.fit_leastsq
+
+        def capture(model, args):
+            calls.append(args['x0'])
+            return original(model, args)
+
+        monkeypatch.setattr(pgm.IsothermBaseModel, 'fit_leastsq', capture)
+        for options in (
+            {'param_guess': parameters},
+            {'param_guess': {next(iter(parameters)): next(iter(parameters.values()))}},
+            {'optimization_params': {'x0': [parameters[key] for key in reference.param_names]}},
+        ):
+            calls.clear()
+            pygaps.ModelIsotherm(pressure=pressure, loading=loading, model=name, **metadata, **options)
+            assert len(calls) == 1
 
     @pytest.mark.parametrize('m_name', ['DR', 'DA', 'BET', 'GAB'])
     def test_models_pressure_domains(self, m_name, isotherm_parameters, caplog):

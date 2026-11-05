@@ -209,9 +209,9 @@ class DSToth(IsothermBaseModel):
 
         guess = {
             "n_m1": 0.5 * saturation_loading,
-            "K1": 0.4 * langmuir_k,
+            "K1": (10 / 5.5) * langmuir_k,
             "n_m2": 0.5 * saturation_loading,
-            "K2": 0.6 * langmuir_k,
+            "K2": (1 / 5.5) * langmuir_k,
             "t1": 1,
             "t2": 1,
         }

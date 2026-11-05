@@ -342,6 +342,103 @@ class TestIsothermModels:
         def_guess = model.initial_guess(1, 1)
         for param in def_guess:
             assert numpy.isclose(exp_guess[param], def_guess[param], 0.01)
+        pressure = numpy.geomspace(0.001, 0.9, 12)
+        loading = 3 * pressure / (1 + 2 * pressure)
+        guess = model.initial_guess(pressure, loading)
+        permutation = numpy.array([8, 2, 0, 7, 5, 11, 3, 1, 10, 4, 9, 6])
+        assert model.initial_guess(pressure[::-1], loading[::-1]) == guess
+        assert model.initial_guess(pressure[permutation], loading[permutation]) == guess
+        for param, value in guess.items():
+            lower, upper = model.param_bounds[param]
+            assert lower < value < upper
+
+    def test_initial_guess_low_pressure_estimate(self):
+        model = models.get_isotherm_model('Langmuir')
+        pressure = numpy.array([0.01, 0.02, 0.03, 0.04, 0.05, 0.1, 1.0, 0.01])
+        loading = numpy.array([0.02, 0.04, 0.06, 0.08, 0.1, 0.3, 1.0, 0.02])
+        guess = model.initial_guess(pressure, loading)
+        assert guess == pytest.approx({'n_m': 1.1, 'K': 2 / 1.1})
+        assert model.initial_guess(pressure[::-1], loading[::-1]) == guess
+        with pytest.raises(pgEx.CalculationError, match='finite positive'):
+            model.initial_guess([0, numpy.nan], [1, 0])
+        with pytest.raises(pgEx.ParameterError, match='matching'):
+            model.initial_guess([1, 2], [1])
+        for bounds, value in (((0, 1), 0), ((0, 1), 2), ((0, numpy.inf), 1e-12)):
+            adjusted = model.initial_guess_bounds({'K': value}, {'K': bounds})['K']
+            assert bounds[0] < adjusted < bounds[1]
+            if value == 1e-12:
+                assert adjusted == value
+        with pytest.raises(pgEx.ParameterError, match='interior'):
+            model.initial_guess_bounds({'K': 0}, {'K': (0, 0)})
+        for value in (1e-12, 1.0, 10.0):
+            assert model.initial_guess_bounds({'K': value}, {'K': (0, 1e12)})['K'] == value
+        reference, pressure, loading, _ = make_fit_case('Langmuir')
+        bounded = models.get_isotherm_model(
+            'Langmuir', param_bounds={'K': (0, 1e12)},
+            pressure_range=(min(pressure), max(pressure)),
+            loading_range=(min(loading), max(loading)),
+        )
+        bounded.fit(pressure, loading, bounded.initial_guess(pressure, loading), {'max_nfev': 10})
+        numpy.testing.assert_allclose(bounded.loading(pressure), reference.loading(pressure), rtol=1e-7)
+
+    def test_initial_guess_site_and_quadratic_limits(self):
+        pressure = numpy.geomspace(0.001, 1, 32)
+        loading = 5 * 3 * pressure / (1 + 3 * pressure)
+        single = models.get_isotherm_model('Langmuir').initial_guess(pressure, loading)
+        capacity, affinity = single['n_m'], single['K']
+        for name in ('DSLangmuir', 'TSLangmuir', 'DSToth', 'ChemiPhysisorption'):
+            model = models.get_isotherm_model(name, **MODEL_CONTEXT.get(name, {}))
+            guess = model.initial_guess(pressure, loading)
+            sites = (1, 2, 3) if name == 'TSLangmuir' else (1, 2)
+            affinities = [guess[f'K{i}'] for i in sites]
+            assert len(set(affinities)) == len(sites)
+            capacities = [guess[f'n_m{i}'] for i in sites]
+            if name == 'ChemiPhysisorption':
+                capacities[1] *= numpy.exp(-guess['Ea'] / model.rt)
+            assert sum(capacities) == pytest.approx(capacity)
+            assert sum(c * k for c, k in zip(capacities, affinities)) == pytest.approx(capacity * affinity)
+        model = models.get_isotherm_model('Quadratic')
+        model.params = model.initial_guess(pressure, loading)
+        expected = capacity * affinity * pressure / (1 + affinity * pressure)
+        numpy.testing.assert_allclose(model.loading(pressure), expected, rtol=1e-14)
+
+    def test_candidate_fit_failures_and_selection(self, monkeypatch, caplog):
+        reference, pressure, loading, _ = make_fit_case('Langmuir')
+        model, _ = make_fitting_model(reference, pressure, loading)
+        guess = model.initial_guess(pressure, loading)
+        alternative = dict(guess, K=guess['K'] * 10)
+        original = model.fit_leastsq
+        results = []
+        calls = []
+
+        def capture(args):
+            calls.append(args['x0'].copy())
+            if len(calls) == 1:
+                raise pgEx.CalculationError('deliberate candidate failure')
+            result = original(args)
+            results.append(result)
+            return result
+
+        monkeypatch.setattr(model, 'fit_leastsq', capture)
+        model.fit(pressure, loading, guess, initial_guesses=[guess, guess, alternative])
+        assert len(calls) == 2
+        assert 'deliberate candidate failure' in caplog.text
+        numpy.testing.assert_allclose(list(model.params.values()), results[0].x)
+        saved = model.params.copy(), model.rmse
+        with pytest.raises(pgEx.CalculationError, match='All automatic starts'):
+            model.fit(
+                pressure, loading, guess, {'max_nfev': 1},
+                initial_guesses=[guess, alternative],
+            )
+        assert (model.params, model.rmse) == saved
+        results.clear()
+        model.fit(
+            pressure, loading, guess, {'loss': 'soft_l1'},
+            initial_guesses=[guess, alternative],
+        )
+        assert len(results) == 2
+        best = min(results, key=lambda result: result.cost)
+        numpy.testing.assert_allclose(list(model.params.values()), best.x)
 
     @pytest.mark.parametrize("m_name", MODEL_DATA.keys())
     def test_models_loading(self, m_name):

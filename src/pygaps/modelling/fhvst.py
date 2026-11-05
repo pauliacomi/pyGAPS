@@ -210,3 +210,8 @@ class FHVST(IsothermBaseModel):
         guess = {"n_m": saturation_loading, "K": langmuir_k, "a1v": 0}
         guess = self.initial_guess_bounds(guess)
         return guess
+
+    def initial_guess_candidates(self, pressure, loading):
+        """Avoid zero interaction sensitivity and explore both interaction signs."""
+        guess = self.initial_guess(pressure, loading)
+        return [self.initial_guess_bounds(dict(guess, a1v=value)) for value in (1.0, -0.5)]

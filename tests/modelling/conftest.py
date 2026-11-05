@@ -1,6 +1,6 @@
 """Scientific reference values and deterministic model-fitting cases.
 
-MODEL_DATA preserves the historical equation checks and initial guesses at
+MODEL_DATA preserves historical equation checks and records automatic guesses at
 pressure=1, loading=1. FIT_DOMAINS and FIT_PARAMETER_OVERRIDES describe separate
 synthetic optimization checks.
 """
@@ -13,7 +13,7 @@ MODEL_CONTEXT = {name: {'temperature': 1000 / gas_constant} for name in ('DR', '
 MODEL_DATA = {
     'Henry': {
         'initial_guess': {
-            'K': 11,
+            'K': 1,
         },
         'test_parameters': {
             'K': 2,
@@ -26,7 +26,7 @@ MODEL_DATA = {
     },
     'Langmuir': {
         'initial_guess': {
-            'K': 10,
+            'K': 1 / 1.1,
             'n_m': 1.1,
         },
         'test_parameters': {
@@ -41,9 +41,9 @@ MODEL_DATA = {
     },
     'DSLangmuir': {
         'initial_guess': {
-            'K1': 4,
+            'K1': 10 / (5.5 * 1.1),
             'n_m1': 0.55,
-            'K2': 6,
+            'K2': 1 / (5.5 * 1.1),
             'n_m2': 0.55,
         },
         'test_parameters': {
@@ -60,11 +60,11 @@ MODEL_DATA = {
     },
     'TSLangmuir': {
         'initial_guess': {
-            'K1': 2,
+            'K1': 10 / (4.42 * 1.1),
             'n_m1': 0.44,
-            'K2': 4,
+            'K2': 1 / (4.42 * 1.1),
             'n_m2': 0.44,
-            'K3': 4,
+            'K3': 0.1 / (4.42 * 1.1),
             'n_m3': 0.22,
         },
         'test_parameters': {
@@ -83,7 +83,7 @@ MODEL_DATA = {
     },
     'BET': {
         'initial_guess': {
-            'C': 10,
+            'C': 1 / 1.1,
             'N': 0.01,
             'n_m': 1.1,
         },
@@ -100,7 +100,7 @@ MODEL_DATA = {
     },
     'GAB': {
         'initial_guess': {
-            'C': 100,
+            'C': 10 / 1.1,
             'K': 0.01,
             'n_m': 1.1,
         },
@@ -117,7 +117,7 @@ MODEL_DATA = {
     },
     'Freundlich': {
         'initial_guess': {
-            'K': 11,
+            'K': 1,
             'm': 1,
         },
         'test_parameters': {
@@ -165,8 +165,8 @@ MODEL_DATA = {
     'Quadratic': {
         'initial_guess': {
             'n_m': 0.55,
-            'Ka': 10,
-            'Kb': 100,
+            'Ka': 2 / 1.1,
+            'Kb': (1 / 1.1)**2,
         },
         'test_parameters': {
             'n_m': 10,
@@ -182,7 +182,7 @@ MODEL_DATA = {
     'TemkinApprox': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             'tht': 0,
         },
         'test_parameters': {
@@ -199,7 +199,7 @@ MODEL_DATA = {
     'Toth': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             't': 1,
         },
         'test_parameters': {
@@ -216,10 +216,10 @@ MODEL_DATA = {
     'DSToth': {
         'initial_guess': {
             'n_m1': 0.55,
-            'K1': 4,
+            'K1': 10 / (5.5 * 1.1),
             't1': 1,
             'n_m2': 0.55,
-            'K2': 6,
+            'K2': 1 / (5.5 * 1.1),
             't2': 1,
         },
         'test_parameters': {
@@ -239,10 +239,10 @@ MODEL_DATA = {
     'ChemiPhysisorption': {
         'initial_guess': {
             'n_m1': 0.55,
-            'K1': 4,
+            'K1': 10 / (5.5 * 1.1),
             't1': 1,
-            'n_m2': 0.55,
-            'K2': 6,
+            'n_m2': 0.55 * 15.154262241479264,
+            'K2': 1 / (5.5 * 1.1),
             'Ea': 2718.282,
         },
         'test_parameters': {
@@ -261,7 +261,7 @@ MODEL_DATA = {
     },
     'JensenSeaton': {
         'initial_guess': {
-            'K': 10,
+            'K': 1 / 1.1,
             'n_m': 1.1,
             'k': 0.1,
             't': 1,
@@ -280,7 +280,7 @@ MODEL_DATA = {
     },
     'Virial': {
         'initial_guess': {
-            'K': 11,
+            'K': 1,
             'A': 0.0,
             'B': 0.0,
             'C': 0.0,
@@ -300,7 +300,7 @@ MODEL_DATA = {
     'FHVST': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             'a1v': 0,
         },
         'test_parameters': {
@@ -317,7 +317,7 @@ MODEL_DATA = {
     'WVST': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             'L1v': 1,
             'Lv1': 1,
         },

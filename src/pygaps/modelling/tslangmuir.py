@@ -207,11 +207,11 @@ class TSLangmuir(IsothermBaseModel):
 
         guess = {
             "n_m1": 0.4 * saturation_loading,
-            "K1": 0.2 * langmuir_k,
+            "K1": (10 / 4.42) * langmuir_k,
             "n_m2": 0.4 * saturation_loading,
-            "K2": 0.4 * langmuir_k,
+            "K2": (1 / 4.42) * langmuir_k,
             "n_m3": 0.2 * saturation_loading,
-            "K3": 0.4 * langmuir_k,
+            "K3": (0.1 / 4.42) * langmuir_k,
         }
         guess = self.initial_guess_bounds(guess)
         return guess

@@ -141,7 +141,4 @@ class GAB(IsothermBaseModel):
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
         guess = {"n_m": saturation_loading, "C": 10 * langmuir_k, "K": 0.01}
-        guess = self.initial_guess_bounds(guess)
-        lower, upper = _fit_pressure_bounds(self, pressure, notify=False)['K']
-        guess['K'] = numpy.clip(guess['K'], lower, upper)
-        return guess
+        return self.initial_guess_bounds(guess, _fit_pressure_bounds(self, pressure, notify=False))

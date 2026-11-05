@@ -194,6 +194,9 @@ class DSLangmuir(IsothermBaseModel):
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
 
-        guess = {"n_m1": 0.5 * saturation_loading, "K1": 0.4 * langmuir_k, "n_m2": 0.5 * saturation_loading, "K2": 0.6 * langmuir_k}
+        guess = {
+            "n_m1": 0.5 * saturation_loading, "K1": (10 / 5.5) * langmuir_k,
+            "n_m2": 0.5 * saturation_loading, "K2": (1 / 5.5) * langmuir_k,
+        }
         guess = self.initial_guess_bounds(guess)
         return guess

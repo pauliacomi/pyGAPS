@@ -224,14 +224,22 @@ class ChemiPhysisorption(IsothermBaseModel):
             Dictionary of initial guesses for the parameters.
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
+        activation_energy = self.rt * numpy.exp(1)
+        chemical_fraction = numpy.exp(-activation_energy / self.rt)
 
         guess = {
             "n_m1": 0.5 * saturation_loading,
-            "K1": 0.4 * langmuir_k,
-            "n_m2": 0.5 * saturation_loading,
-            "K2": 0.6 * langmuir_k,
+            "K1": (10 / 5.5) * langmuir_k,
+            "n_m2": 0.5 * saturation_loading / chemical_fraction,
+            "K2": (1 / 5.5) * langmuir_k,
             "t1": 1,
-            "Ea": self.rt * numpy.exp(1),
+            "Ea": activation_energy,
         }
         guess = self.initial_guess_bounds(guess)
         return guess
+
+    def initial_guess_candidates(self, pressure, loading):
+        """Try both affinity assignments because the two site equations differ."""
+        guess = self.initial_guess(pressure, loading)
+        swapped = dict(guess, K1=guess['K2'], K2=guess['K1'])
+        return [guess, self.initial_guess_bounds(swapped)]
