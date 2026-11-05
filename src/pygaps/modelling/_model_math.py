@@ -4,6 +4,61 @@ import math
 
 import numpy
 
+from pygaps import logger
+from pygaps.utilities.exceptions import ParameterError
+
+
+def _fit_pressure_bounds(model, pressure, notify=True):
+    """Intersect fitting bounds with the model's pressure-domain constraints.
+
+    Parameters
+    ----------
+    model : IsothermBaseModel
+        Model declaring relative-pressure or singularity-pressure constraints.
+    pressure : ndarray
+        Fitted pressures in the model's native units.
+    notify : bool, optional
+        Log tightened singularity-pressure bounds; disable for automatic guesses.
+
+    Returns
+    -------
+    dict
+        Effective parameter bounds without changing the model's stored bounds.
+
+    Raises
+    ------
+    ParameterError
+        If pressures or parameter bounds cannot satisfy the physical domain.
+    """
+    bounds = model.param_bounds.copy()
+    parameter = model.singularity_pressure_parameter
+    if not model.requires_relative_pressure and parameter is None:
+        return bounds
+    pressure = numpy.asarray(pressure, dtype=float)
+    if pressure.size == 0 or numpy.any(~numpy.isfinite(pressure) | (pressure < 0)):
+        raise ParameterError(f"{model.name} fitting requires finite nonnegative pressures.")
+    maximum = numpy.max(pressure)
+    if model.requires_relative_pressure and maximum > 1:
+        raise ParameterError(f"{model.name} fitting requires relative pressures between zero and one.")
+    if parameter is not None and maximum > 0:
+        with numpy.errstate(over='ignore'):
+            limit = numpy.nextafter(1.0 / maximum, 0.0)
+        if limit * maximum >= 1:
+            limit = numpy.nextafter(limit, 0.0)
+        lower, upper = bounds[parameter]
+        effective = (max(0.0, lower), min(upper, limit))
+        if not effective[0] < effective[1]:
+            raise ParameterError(
+                f"{model.name} bounds for {parameter} cannot keep the singularity pressure above the fitted pressures."
+            )
+        if effective != (lower, upper) and notify:
+            logger.warning(
+                f"{model.name} fitting bounds for {parameter} tightened to {effective} "
+                "to keep the singularity pressure outside the fitted range."
+            )
+        bounds[parameter] = effective
+    return bounds
+
 
 def _log_site_coverage(log_pressure, log_affinity, exponent):
     """Return Langmuir/Toth log coverage without forming large powers.

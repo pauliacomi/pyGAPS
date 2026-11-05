@@ -8,6 +8,7 @@ from scipy import constants
 from scipy import optimize
 
 from pygaps import logger
+from pygaps.modelling._model_math import _fit_pressure_bounds
 from pygaps.utilities.exceptions import CalculationError
 from pygaps.utilities.exceptions import ParameterError
 
@@ -23,6 +24,8 @@ class IsothermBaseModel(abc.ABC):
     param_names: "tuple[str]" = ()
     param_default_bounds: "tuple[tuple[float,float]]" = ()
     requires_temperature = False
+    requires_relative_pressure = False
+    singularity_pressure_parameter = None
 
     #
     # Instance specific
@@ -405,13 +408,23 @@ class IsothermBaseModel(abc.ABC):
             Custom parameters to pass to SciPy.optimize.least_squares.
         verbose : bool, optional
             Prints out extra information about steps taken.
+
+        Raises
+        ------
+        ParameterError
+            If pressures or bounds violate a declared pressure domain, or an
+            explicit singularity-pressure parameter guess lies outside the
+            effective bounds.
+        CalculationError
+            If the least-squares optimizer fails.
         """
         if verbose:
             logger.info(f"Attempting to model using {self.name}.")
 
         param_names = list(self.params)
         guess = numpy.array([param_guess[p] for p in param_names])
-        bounds = [[self.param_bounds[p][0] for p in param_names], [self.param_bounds[p][1] for p in param_names]]
+        effective_bounds = _fit_pressure_bounds(self, pressure)
+        bounds = [[effective_bounds[p][0] for p in param_names], [effective_bounds[p][1] for p in param_names]]
         trial_model = copy(self)
         trial_model.params = self.params.copy()
 
@@ -435,8 +448,18 @@ class IsothermBaseModel(abc.ABC):
             "x_scale": "jac",  # scale the problem using the jacobian
         }
         if optimization_params:
+            if self.singularity_pressure_parameter is not None and 'bounds' in optimization_params:
+                raise ParameterError("Use param_bounds, not optimization_params['bounds'], for pressure-limited models.")
             fit_args.update(optimization_params)
 
+        if self.singularity_pressure_parameter is not None:
+            index = param_names.index(self.singularity_pressure_parameter)
+            value = fit_args['x0'][index]
+            if not numpy.isfinite(value) or not bounds[0][index] <= value <= bounds[1][index]:
+                raise ParameterError(
+                    f"{self.name} initial guess for {self.singularity_pressure_parameter} is outside "
+                    "the fitting bounds required by the singularity pressure."
+                )
         opt_res = self.fit_leastsq(fit_args)
         rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading)) / model_range
 

@@ -51,6 +51,70 @@ class TestModelConvenience:
 class TestModelIsotherm:
     """Test the ModelIsotherm class."""
 
+    @pytest.mark.parametrize('m_name', ['DR', 'DA', 'BET', 'GAB'])
+    def test_models_pressure_domains(self, m_name, isotherm_parameters, caplog):
+        model = pgm.get_isotherm_model(
+            m_name, parameters=MODEL_DATA[m_name]['test_parameters'], **MODEL_CONTEXT.get(m_name, {}),
+        )
+        metadata = dict(isotherm_parameters)
+        if model.requires_relative_pressure:
+            metadata.update(pressure_mode='relative', pressure_unit=None)
+        isotherm = pygaps.ModelIsotherm(model=model, **metadata)
+        maximum = 1.0 if model.requires_relative_pressure else 1 / model.params[model.singularity_pressure_parameter]
+        for method in (isotherm.loading_at, isotherm.spreading_pressure_at):
+            valid = method(maximum / 2)
+            caplog.clear()
+            result = method(numpy.array([[0.0, maximum / 2], [-1.0, maximum * 2]]))
+            assert result.shape == (2, 2)
+            numpy.testing.assert_allclose(result[0], [0.0, valid])
+            assert numpy.isnan(result[1]).all()
+            assert len(caplog.records) == 1
+            assert numpy.isnan(method(numpy.inf))
+            assert numpy.isnan(method(numpy.nan))
+            if model.requires_relative_pressure:
+                assert numpy.isfinite(method(maximum))
+                converted = method(numpy.array([50.0, 110.0]), pressure_mode='relative%')
+                assert converted[0] == pytest.approx(valid)
+                assert numpy.isnan(converted[1])
+            else:
+                assert numpy.isnan(method(maximum))
+                converted = method(
+                    numpy.array([maximum / 2, maximum * 2]) * 1e5,
+                    pressure_mode='absolute', pressure_unit='Pa',
+                )
+                assert converted[0] == pytest.approx(valid)
+                assert numpy.isnan(converted[1])
+        if model.requires_relative_pressure:
+            with pytest.raises(pgEx.ParameterError, match='between zero and one'):
+                model.fit(numpy.array([0.1, 2.0]), numpy.array([1.0, 2.0]), model.params)
+
+    def test_relative_model_domains(self, isotherm_parameters, caplog):
+        pressure = numpy.geomspace(0.01, 0.9, 32)
+        for name in ('DR', 'DA'):
+            model = pgm.get_isotherm_model(
+                name, parameters=MODEL_DATA[name]['test_parameters'], temperature=77.35,
+            )
+            for mode in ('absolute', 'relative%'):
+                with pytest.raises(pgEx.ParameterError, match='normalized relative'):
+                    pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'pressure_mode': mode})
+            metadata = {**isotherm_parameters, 'pressure_mode': 'relative', 'pressure_unit': None}
+            attached = pygaps.ModelIsotherm(model=model, **metadata)
+            assert numpy.isnan(attached.loading_at(1.1))
+            fitted = pygaps.ModelIsotherm(
+                pressure=pressure, loading=model.loading(pressure), model=name,
+                param_guess=model.params, **metadata,
+            )
+            assert fitted.model.rmse < 1e-8
+            with pytest.raises(pgEx.ParameterError, match='between zero and one'):
+                pygaps.ModelIsotherm(
+                    pressure=pressure * 2, loading=model.loading(pressure), model=name, **metadata,
+                )
+        selected = pygaps.ModelIsotherm.guess(
+            pressure=pressure, loading=2 * pressure, models=['DR', 'DA', 'Henry'], **isotherm_parameters,
+        )
+        assert selected.model.name == 'Henry'
+        assert any('Skipping DR' in record.message for record in caplog.records)
+
     @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
     @pytest.mark.parametrize('temperature, unit', [(77.35, 'K'), (-195.8, '°C')])
     @pytest.mark.parametrize('construction', ['fit', 'instance', 'legacy'])
@@ -61,6 +125,8 @@ class TestModelIsotherm:
         pressure = numpy.geomspace(0.05, 0.9, 64)
         loading = reference.loading(pressure)
         metadata = {**isotherm_parameters, 'temperature': temperature, 'temperature_unit': unit}
+        if reference.requires_relative_pressure:
+            metadata.update(pressure_mode='relative', pressure_unit=None)
         if construction == 'fit':
             isotherm = pygaps.ModelIsotherm(
                 pressure=pressure, loading=loading, model=m_name,
@@ -80,7 +146,10 @@ class TestModelIsotherm:
     def test_models_temperature_conflict(self, m_name, isotherm_parameters, caplog):
         model = pgm.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
         model.__init_parameters__({'temperature': 300.0})
-        isotherm = pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'temperature': 77.35})
+        metadata = {**isotherm_parameters, 'temperature': 77.35}
+        if model.requires_relative_pressure:
+            metadata.update(pressure_mode='relative', pressure_unit=None)
+        isotherm = pygaps.ModelIsotherm(model=model, **metadata)
         assert isotherm.model.temperature == pytest.approx(77.35)
         assert any('temperature' in record.message and m_name in record.message for record in caplog.records)
         assert model.temperature == 300.0
@@ -89,9 +158,12 @@ class TestModelIsotherm:
     @pytest.mark.parametrize('m_name', MODEL_CONTEXT)
     def test_models_temperature_reused_instance(self, m_name, isotherm_parameters):
         model = pgm.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
-        first = pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'temperature': 77.35})
+        metadata = dict(isotherm_parameters)
+        if model.requires_relative_pressure:
+            metadata.update(pressure_mode='relative', pressure_unit=None)
+        first = pygaps.ModelIsotherm(model=model, **{**metadata, 'temperature': 77.35})
         expected = first.loading_at(0.5)
-        second = pygaps.ModelIsotherm(model=model, **{**isotherm_parameters, 'temperature': 300.0})
+        second = pygaps.ModelIsotherm(model=model, **{**metadata, 'temperature': 300.0})
         assert model.temperature is None
         assert first.model.temperature == 77.35
         assert second.model.temperature == 300.0

@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _fit_pressure_bounds
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -106,6 +107,7 @@ class BET(IsothermBaseModel):
     name = 'BET'
     formula = r"n(p) = n_m \frac{C p}{(1 - N p)(1 - N p + C p)}"
     calculates = 'loading'
+    singularity_pressure_parameter = 'N'
     param_names = ("n_m", "C", "N")
     param_default_bounds = (
         (0, numpy.inf),
@@ -119,12 +121,12 @@ class BET(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the loading.
+        pressure : float or ndarray
+            Finite nonnegative pressure, strictly below ``1/N`` when ``N > 0``.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
         """
         nm = self.params['n_m']
@@ -179,18 +181,22 @@ class BET(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the spreading pressure.
+        pressure : float or ndarray
+            Finite nonnegative pressure, strictly below ``1/N`` when ``N > 0``.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Notes
+        -----
+        Callers must supply physical pressures. ModelIsotherm validates inputs.
         """
         nm = self.params['n_m']
         N = self.params['N']
         C = self.params['C']
-        return nm * numpy.log((1.0 - N * pressure + C * pressure) / (1.0 - N * pressure))
+        return nm * numpy.log1p(C * pressure / (1.0 - N * pressure))
 
     def initial_guess(self, pressure, loading):
         """
@@ -211,4 +217,6 @@ class BET(IsothermBaseModel):
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
         guess = {"n_m": saturation_loading, "C": langmuir_k, "N": 0.01}
         guess = self.initial_guess_bounds(guess)
+        lower, upper = _fit_pressure_bounds(self, pressure, notify=False)['N']
+        guess['N'] = numpy.clip(guess['N'], lower, upper)
         return guess

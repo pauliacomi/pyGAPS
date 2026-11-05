@@ -211,11 +211,21 @@ with ``N=0`` has the finite Langmuir capacity, and Quadratic with ``Kb=0`` has
 capacity ``n_m`` rather than ``2*n_m``. If all adsorption contributions vanish,
 only zero loading can be inverted.
 
-Langmuir/Toth-family models share stable site mathematics in the private
-``_model_math`` utility. Numerical multi-site inverses use a specialized
-Langmuir residual and start with pressure brackets derived from individual-site inverses at
-the requested fractional total coverage. Brackets expand if rounding requires
-it; existing analytical inverses are retained.
+Pressure domains
+~~~~~~~~~~~~~~~~
+
+DR and DA require normalized relative pressure ``p/p_sat`` in ``[0, 1]``.
+For these models, ``ModelIsotherm`` requires ``pressure_mode='relative'``;
+absolute and relative-percent inputs must be converted on the input
+``PointIsotherm`` before fitting. Standalone models also assume normalized
+relative pressure. Model selection skips DR/DA
+when the input pressure mode is incompatible.
+
+BET and GAB physical pressure domain is ``p < 1/N`` (BET) or ``p < 1/K`` (GAB).
+``ModelIsotherm.loading_at`` and ``spreading_pressure_at`` check these limits
+after converting input pressure coordinates. Invalid pressures, including
+negative and non-finite values, return ``NaN`` element-wise with one logger
+warning per evaluation.
 
 
 .. _modelling-compare:

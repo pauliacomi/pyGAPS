@@ -102,8 +102,7 @@ class JensenSeaton(IsothermBaseModel):
         Zero loading returns zero pressure; positive finite capacity returns
         infinity. Invalid loadings or failed roots return NaN element-wise
         with a logger warning. For a negative compressibility override,
-        trial pressures remain below the pole at ``-1/k``; uniqueness is not
-        guaranteed on this nonmonotonic branch.
+        trial pressures remain below the singularity pressure at ``-1/k``.
         """
         capacity = self.params['n_m'] if self.params['k'] == 0 else numpy.inf
         if self.params['K'] == 0 or self.params['n_m'] == 0:

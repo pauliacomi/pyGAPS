@@ -12,6 +12,7 @@ from pygaps.modelling import _GUESS_MODELS
 from pygaps.modelling import get_isotherm_model
 from pygaps.modelling import is_model
 from pygaps.modelling import is_model_class
+from pygaps.modelling._model_math import _fit_pressure_bounds
 from pygaps.units.converter_mode import c_loading_material
 from pygaps.units.converter_mode import c_pressure
 from pygaps.utilities.exceptions import CalculationError
@@ -191,6 +192,12 @@ class ModelIsotherm(BaseIsotherm):
                 param_bounds=param_bounds,
             )
 
+        if self.model.requires_relative_pressure and self.pressure_mode != 'relative':
+            raise ParameterError(
+                f"{self.model.name} requires normalized relative pressure (pressure_mode='relative'); "
+                "convert the input isotherm before modelling."
+            )
+
         if self.model.requires_temperature and self.model.temperature is not None:
             if not numpy.isclose(self.model.temperature, self.temperature, rtol=1e-12, atol=1e-10):
                 logger.warning(
@@ -200,6 +207,7 @@ class ModelIsotherm(BaseIsotherm):
         self.model.__init_parameters__({**other_properties, 'temperature': self.temperature, 'temperature_unit': 'K'})
 
         if process:
+            _fit_pressure_bounds(self.model, pressure, notify=False)
             # Dictionary of parameters as a starting point for data fitting.
             if param_guess:
                 for param in param_guess.keys():
@@ -449,6 +457,10 @@ class ModelIsotherm(BaseIsotherm):
                         raise ParameterError(f"'{param}' is not a valid parameter in the selected models.")
 
         for model in guess_models:
+            candidate = get_isotherm_model(model)
+            if candidate.requires_relative_pressure and other_properties.get('pressure_mode', 'absolute') != 'relative':
+                logger.info(f"Skipping {model}: normalized relative pressure is required.")
+                continue
             params = model_parameters[model]
             model_guess = {key: value for key, value in (param_guess or {}).items() if key in params}
             model_bounds = {key: value for key, value in (param_bounds or {}).items() if key in params}
@@ -910,7 +922,7 @@ class ModelIsotherm(BaseIsotherm):
         pressure = self._convert_pressure_input(pressure, pressure_unit, pressure_mode)
 
         # Calculate loading using internal model
-        loading = self.model.loading(pressure)
+        loading = self._evaluate_model_pressure(pressure, self.model.loading)
 
         target_loading_basis = loading_basis if loading_basis is not None else self.loading_basis
         target_loading_unit = loading_unit if loading_unit is not None else self.loading_unit
@@ -984,7 +996,7 @@ class ModelIsotherm(BaseIsotherm):
         pressure = self._convert_pressure_input(pressure, pressure_unit, pressure_mode)
 
         # calculate based on model
-        return self.model.spreading_pressure(pressure)
+        return self._evaluate_model_pressure(pressure, self.model.spreading_pressure)
 
     def toth_correction_at(
         self,
@@ -1005,3 +1017,40 @@ class ModelIsotherm(BaseIsotherm):
 
         """
         return self.model.toth_correction(pressure)
+
+    def _evaluate_model_pressure(self, pressure, calculate):
+        """Evaluate a model equation within its declared pressure domain.
+
+        Parameters
+        ----------
+        pressure : ndarray
+            Pressures already converted to the model's native coordinates.
+        calculate : callable
+            Model loading or spreading-pressure equation.
+
+        Returns
+        -------
+        float or ndarray
+            Results preserving input shape. Invalid pressures become NaN with
+            one logger warning. Models without a declared domain are unchanged.
+        """
+        model = self.model
+        parameter = model.singularity_pressure_parameter
+        if not model.requires_relative_pressure and parameter is None:
+            return calculate(pressure)
+        pressure = numpy.asarray(pressure, dtype=float)
+        valid = numpy.isfinite(pressure) & (pressure >= 0)
+        if model.requires_relative_pressure:
+            valid &= pressure <= 1.0
+        if parameter is not None:
+            coefficient = model.params[parameter]
+            if coefficient > 0:
+                with numpy.errstate(over='ignore'):
+                    valid &= coefficient * pressure < 1.0
+        if numpy.all(valid):
+            return calculate(pressure)
+        result = numpy.full(pressure.shape, numpy.nan)
+        if numpy.any(valid):
+            result[valid] = calculate(pressure[valid])
+        logger.warning(f"{model.name} pressure is outside its physical domain; returning NaN for invalid elements.")
+        return result.item() if result.ndim == 0 else result

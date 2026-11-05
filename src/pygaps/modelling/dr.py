@@ -55,6 +55,7 @@ class DR(IsothermBaseModel):
         (1e-6, numpy.inf),
     )
     requires_temperature = True
+    requires_relative_pressure = True
 
     @property
     def minus_rt(self):
@@ -67,17 +68,22 @@ class DR(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the loading.
+        pressure : float or ndarray
+            Normalized relative pressure, between zero and one inclusive.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Zero pressure returns zero loading.
         """
         nm = self.params['n_m']
         e = self.params['e']
-        return nm * numpy.exp(-((self.minus_rt * numpy.log(pressure) / e) ** 2))
+        with numpy.errstate(divide='ignore'):
+            return nm * numpy.exp(-((self.minus_rt * numpy.log(pressure) / e) ** 2))
 
     def pressure(self, loading):
         r"""
@@ -125,15 +131,25 @@ class DR(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the spreading pressure.
+        pressure : float or ndarray
+            Normalized relative pressure, between zero and one inclusive.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Notes
+        -----
+        Callers must supply physical pressures. ModelIsotherm validates inputs.
+        Zero pressure returns zero spreading pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        pressure = numpy.asarray(pressure)
+        result = numpy.array([
+            integrate.quad(lambda x: self.loading(x) / x, 0, value)[0] if value != 0 else 0.0
+            for value in pressure.flat
+        ]).reshape(pressure.shape)
+        return result.item() if result.ndim == 0 else result
 
     def initial_guess(self, pressure, loading):
         """

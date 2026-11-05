@@ -27,6 +27,7 @@ def test_model_temperature_round_trip(m_name, temperature, unit, fmt, tmp_path):
     original = pygaps.ModelIsotherm(
         model=model, material='temperature-roundtrip', adsorbate='nitrogen',
         temperature=temperature, temperature_unit=unit, pressure_unit='bar',
+        pressure_mode='relative' if model.requires_relative_pressure else 'absolute',
         loading_basis='molar', loading_unit='mmol', material_basis='mass', material_unit='g',
     )
     pressure = numpy.array([0.1, 0.3, 0.8])

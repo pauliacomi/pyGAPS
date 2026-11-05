@@ -93,6 +93,34 @@ def calculate_fit_rmse(model, pressure, loading):
 class TestIsothermModels:
     """Test the isotherm models."""
 
+    @pytest.mark.parametrize('m_name', ['BET', 'GAB'])
+    def test_models_singularity_pressure_bounds(self, m_name, caplog):
+        parameters = dict(MODEL_DATA[m_name]['test_parameters'])
+        parameter = 'N' if m_name == 'BET' else 'K'
+        parameters[parameter] = 0.0005
+        reference = models.get_isotherm_model(m_name, parameters=parameters)
+        pressure = numpy.geomspace(0.01, 1000, 64)
+        loading = reference.loading(pressure)
+        model = models.get_isotherm_model(
+            m_name, pressure_range=(pressure.min(), pressure.max()),
+            loading_range=(loading.min(), loading.max()), param_bounds={parameter: (0, 1)},
+        )
+        guess = model.initial_guess(pressure, loading)
+        assert guess[parameter] * pressure.max() < 1
+        guess.update(parameters)
+        model.fit(pressure, loading, guess)
+        assert model.params[parameter] * pressure.max() < 1
+        assert any('tightened' in record.message for record in caplog.records)
+        assert model.param_bounds[parameter] == (0, 1)
+        guess[parameter] = 0.1
+        with pytest.raises(pgEx.ParameterError, match='singularity pressure'):
+            model.fit(pressure, loading, guess)
+        with pytest.raises(pgEx.ParameterError, match='param_bounds'):
+            model.fit(pressure, loading, parameters, optimization_params={'bounds': (0, numpy.inf)})
+        model.param_bounds[parameter] = (0.1, 1)
+        with pytest.raises(pgEx.ParameterError, match='singularity pressure'):
+            model.fit(pressure, loading, guess)
+
     @pytest.mark.parametrize('m_name', ['Langmuir', 'FHVST', 'Virial'])
     def test_models_failed_fit_preserves_state(self, m_name):
         reference, pressure, loading, held = make_fit_case(m_name)
