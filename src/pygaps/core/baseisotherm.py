@@ -501,7 +501,7 @@ class BaseIsotherm:
 
     # Figure out the adsorption and desorption branches
     @staticmethod
-    def _splitdata(data, pressure_key: bool):
+    def _splitdata(data, pressure_key: str):
         """
         Split isotherm data into an adsorption and desorption part.
 

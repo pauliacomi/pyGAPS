@@ -1,10 +1,17 @@
 """Virial isotherm model."""
 
+from copy import copy
+
 import numpy
+from numpy.typing import ArrayLike
 
 from pygaps import logger
+from pygaps.modelling._model_math import _fit_residual
+from pygaps.modelling._model_math import _fit_statistics
+from pygaps.modelling._model_math import _validate_fit_residual
 from pygaps.modelling.base_model import IsothermBaseModel
 from pygaps.utilities.exceptions import CalculationError
+from pygaps.utilities.exceptions import ParameterError
 
 
 class Virial(IsothermBaseModel):
@@ -79,25 +86,34 @@ class Virial(IsothermBaseModel):
         """
         A, B, C = (self.params[key] for key in ('A', 'B', 'C'))
         roots = numpy.roots([3 * C, 2 * B, A, 1.0])
-        positive = sorted(root.real for root in roots if abs(root.imag) <= 1e-10 * max(1, abs(root.real)) and root.real > 0)
+        positive = sorted(
+            root.real
+            for root in roots
+            if abs(root.imag) <= 1e-10 * max(1, abs(root.real)) and root.real > 0
+        )
         upper = numpy.inf
         for index, root in enumerate(positive):
-            after = (root + positive[index + 1]) / 2 if index + 1 < len(positive) else root + max(1.0, root)
+            after = (root + positive[index + 1]
+                     ) / 2 if index + 1 < len(positive) else root + max(1.0, root)
             if 1 + after * (A + after * (2 * B + after * 3 * C)) < 0:
                 upper = root
                 break
+
         def log_pressure(log_loading):
             n = numpy.exp(log_loading)
             return log_loading - numpy.log(self.params['K']) + n * (A + n * (B + n * C))
 
         with numpy.errstate(over='ignore', under='ignore', invalid='ignore', divide='ignore'):
-            maximum = numpy.exp(log_pressure(numpy.log(upper))) if numpy.isfinite(upper) else numpy.inf
+            maximum = numpy.exp(log_pressure(numpy.log(upper))
+                                ) if numpy.isfinite(upper) else numpy.inf
 
         def calculate(values):
             limit = numpy.nextafter(upper, 0.0) if numpy.isfinite(upper) else numpy.finfo(float).max
             roots = self._bracketed_root(
                 lambda coordinate, target: log_pressure(coordinate) - target,
-                numpy.log(values), numpy.log(numpy.nextafter(0.0, 1.0)), numpy.log(limit),
+                numpy.log(values),
+                numpy.log(numpy.nextafter(0.0, 1.0)),
+                numpy.log(limit),
             )
             return numpy.minimum(numpy.exp(roots), limit)
 
@@ -126,7 +142,8 @@ class Virial(IsothermBaseModel):
             Pressure at specified loading.
         """
         return loading * numpy.exp(
-            -numpy.log(self.params['K']) + self.params['A'] * loading + self.params['B'] * loading**2 + self.params['C'] * loading**3
+            -numpy.log(self.params['K']) + self.params['A'] * loading +
+            self.params['B'] * loading**2 + self.params['C'] * loading**3
         )
 
     def spreading_pressure(self, pressure):
@@ -176,7 +193,15 @@ class Virial(IsothermBaseModel):
         guess = self.initial_guess_bounds(guess)
         return guess
 
-    def fit(self, pressure, loading, param_guess, optimization_params=None, verbose=False):
+    def fit(
+        self,
+        pressure: ArrayLike,
+        loading: ArrayLike,
+        param_guess: dict[str, float],
+        optimization_params: dict | None = None,
+        residual_mode: str | None = None,
+        verbose: bool = False,
+    ) -> None:
         """
         Fit model to data using nonlinear optimization with least squares loss function.
 
@@ -191,10 +216,28 @@ class Virial(IsothermBaseModel):
             The loading for each point.
         optimization_params : dict
             Custom parameters to pass to SciPy.optimize.least_squares.
+        residual_mode : {'absolute', 'relative', 'log'}, optional
+            Pressure residual definition. Defaults to log, preserving the
+            conventional ln(p/n) objective at fixed observed loading.
         verbose : bool, optional
             Prints out extra information about steps taken.
         """
         optimization_params = dict(optimization_params or {})
+        pressure = numpy.asarray(pressure, dtype=float)
+        loading = numpy.asarray(loading, dtype=float)
+        if pressure.ndim != 1 or pressure.shape != loading.shape:
+            raise ParameterError(
+                "Fitting requires matching one-dimensional pressure and loading arrays."
+            )
+
+        # Only the historical default may filter nonpositive pressures before log validation.
+        default_residual = residual_mode is None
+        residual_mode = 'log' if default_residual else residual_mode
+        _validate_fit_residual(
+            pressure,
+            'absolute' if default_residual else residual_mode,
+        )
+
         # TODO: Remove add_point compatibility handling in the next major release.
         if 'add_point' in optimization_params:
             optimization_params.pop('add_point')
@@ -208,7 +251,8 @@ class Virial(IsothermBaseModel):
         # parameter names (cannot rely on order in Dict)
         param_names = list(self.params)
         guess = numpy.array([param_guess[param] for param in param_names])
-        bounds = [[self.param_bounds[param][0] for param in param_names], [self.param_bounds[param][1] for param in param_names]]
+        bounds = [[self.param_bounds[param][0] for param in param_names],
+                  [self.param_bounds[param][1] for param in param_names]]
 
         # remove invalid values in function
         zero_values = ~numpy.logical_and(pressure > 0, loading > 0)
@@ -216,6 +260,9 @@ class Virial(IsothermBaseModel):
             logger.warning('Removed points which are equal to 0.')
             pressure = pressure[~zero_values]
             loading = loading[~zero_values]
+
+        # Validate again after filtering, including the case where no points remain.
+        _validate_fit_residual(pressure, residual_mode)
 
         # define fitting function as polynomial transformed input
         ln_p_over_n = numpy.log(numpy.divide(pressure, loading))
@@ -233,9 +280,21 @@ class Virial(IsothermBaseModel):
                 """
             )
 
-        def fit_func(x, L, ln_p_over_n):
+        def log_residual(x, L, observed_log_ratio):
             parameters = dict(zip(param_names, x))
-            return parameters['C'] * L**3 + parameters['B'] * L**2 + parameters['A'] * L - numpy.log(parameters['K']) - ln_p_over_n
+            log_ratio = parameters['C'] * L**3 + parameters['B'] * L**2 + parameters[
+                'A'] * L - numpy.log(parameters['K'])
+            return log_ratio - observed_log_ratio
+
+        def fit_func(x, L, ln_p_over_n):
+            residual = log_residual(x, L, ln_p_over_n)
+            if residual_mode == 'log':
+                return residual
+
+            # At fixed loading, exp(log residual) is predicted/observed pressure.
+            with numpy.errstate(over='ignore'):
+                predicted = numpy.exp(residual) * pressure
+            return _fit_residual(predicted, pressure, residual_mode)
 
         kwargs = {
             "fun": fit_func,  # fitting function
@@ -249,17 +308,41 @@ class Virial(IsothermBaseModel):
             kwargs.update(optimization_params)
 
         opt_res = self.fit_leastsq(kwargs)
-        rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading))
+
+        # Evaluate final predictions without publishing trial parameters on self.
+        trial_model = copy(self)
+        trial_model.params = dict(zip(param_names, opt_res.x))
+        with numpy.errstate(over='ignore'):
+            predicted = trial_model.pressure(loading)
+
+        residuals = fit_func(opt_res.x, loading, ln_p_over_n)
+        _fit_residual(predicted, pressure, 'absolute')
+        fit_info = _fit_statistics(
+            predicted,
+            pressure,
+            residuals,
+            residual_mode,
+            opt_res.cost,
+        )
 
         # assign params
         for index, _ in enumerate(param_names):
             self.params[param_names[index]] = opt_res.x[index]
 
-        self.rmse = rmse
+        self.fit_info = fit_info
 
         if verbose:
             from pygaps.graphing.calc_graphs import virial_plot
 
-            logger.info(f"Model {self.name} success, RMSE is {self.rmse:.4g}")
+            logger.info(
+                f"Model {self.name} success, native-response RMSE is {self.fit_info['rmse']:.4g}; "
+                f"residual-mode RMSE is {self.fit_info['rmse_residual_mode']:.4g}"
+            )
             n_load = numpy.linspace(1e-2, numpy.amax(loading), 100)
-            virial_plot(loading, ln_p_over_n, n_load, numpy.log(numpy.divide(self.pressure(n_load), n_load)), added_point=False)
+            virial_plot(
+                loading,
+                ln_p_over_n,
+                n_load,
+                numpy.log(numpy.divide(self.pressure(n_load), n_load)),
+                added_point=False,
+            )

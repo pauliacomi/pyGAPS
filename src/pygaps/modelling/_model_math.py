@@ -3,12 +3,133 @@
 import math
 
 import numpy
+from numpy.typing import ArrayLike
 
 from pygaps import logger
+from pygaps.utilities.exceptions import CalculationError
 from pygaps.utilities.exceptions import ParameterError
 
 
-def _fit_pressure_bounds(model, pressure, notify=True):
+def _validate_fit_residual(
+    observed: ArrayLike,
+    residual_mode: str,
+) -> None:
+    """Validate the residual mode and its observed responses."""
+    if residual_mode not in ('absolute', 'relative', 'log'):
+        raise ParameterError("residual_mode must be 'absolute', 'relative' or 'log'.")
+
+    observed = numpy.asarray(observed, dtype=float)
+    if observed.ndim != 1 or observed.size == 0 or not numpy.all(numpy.isfinite(observed)):
+        raise ParameterError(
+            "Fitting requires a nonempty one-dimensional array of finite observed responses."
+        )
+    if residual_mode != 'absolute' and numpy.any(observed <= 0):
+        raise ParameterError(
+            "Relative and logarithmic residuals require strictly positive observed responses."
+        )
+
+
+def _fit_residual(
+    predicted: ArrayLike,
+    observed: ArrayLike,
+    residual_mode: str,
+) -> numpy.ndarray:
+    """Evaluate the selected residual without silently clipping invalid predictions."""
+    if not numpy.all(numpy.isfinite(predicted)):
+        raise CalculationError("Fitting produced non-finite predicted responses.")
+
+    # Reject invalid logarithms rather than introduce an arbitrary positive floor.
+    if residual_mode == 'log':
+        if numpy.any(predicted <= 0):
+            raise CalculationError(
+                "Logarithmic residuals require strictly positive predicted responses."
+            )
+        return numpy.log(predicted) - numpy.log(observed)
+
+    residual = predicted - observed
+    if residual_mode == 'relative':
+        return residual / observed
+
+    return residual
+
+
+def _fit_statistics(
+    predicted: ArrayLike,
+    observed: ArrayLike,
+    residuals: ArrayLike,
+    residual_mode: str,
+    cost: float,
+) -> dict[str, str | int | float | bool]:
+    """Describe native-response prediction error and the optimized residual."""
+    # Native-response RMSE keeps the response units; residual RMSE may be dimensionless.
+    # Cost comes from SciPy so it also reflects any configured robust loss.
+    return {
+        'residual_mode': residual_mode,
+        'n_points': len(observed),
+        'rmse': float(numpy.sqrt(numpy.mean((predicted - observed)**2))),
+        'rmse_residual_mode': float(numpy.sqrt(numpy.mean(residuals**2))),
+        'cost': float(cost),
+    }
+
+
+def _model_selection_score(
+    model,
+    pressure: ArrayLike,
+    loading: ArrayLike,
+    criterion: str,
+) -> float:
+    """Score common loading error or the candidate's fit residual-mode RMSE."""
+    n_points = len(loading)
+    n_parameters = len(model.param_names)
+    if criterion == 'legacy':
+        score = float(model.fit_info['rmse_residual_mode'])
+    else:
+        predicted = numpy.asarray(model.loading(pressure), dtype=float)
+        if predicted.shape != loading.shape or not numpy.all(numpy.isfinite(predicted)):
+            raise CalculationError("Cannot score loading predictions at every observed pressure.")
+
+        # Scale the sum of squares to avoid overflowing for large finite loadings.
+        with numpy.errstate(over='ignore', invalid='ignore'):
+            errors = predicted - loading
+        scale = numpy.max(numpy.abs(errors))
+        if not numpy.isfinite(scale):
+            raise CalculationError("Loading prediction errors are not finite.")
+        mean_square = numpy.mean((errors / scale)**2) if scale > 0 else 0.0
+        loading_rmse = float(scale * numpy.sqrt(mean_square))
+        score = loading_rmse
+
+        if criterion == 'aicc':
+            # Include the estimated Gaussian error variance, not just curve parameters.
+            count = n_parameters + 1
+            if n_points <= count + 1:
+                raise CalculationError(
+                    f"AICc requires more than {count + 1} observations for {model.name} "
+                    "(including one estimated variance parameter)."
+                )
+            if scale == 0:
+                raise ParameterError(
+                    "AICc is undefined for zero residual variance; use loading RMSE instead."
+                )
+
+            log_mean_square = 2 * numpy.log(scale) + numpy.log(mean_square)
+            score = (
+                n_points * log_mean_square + 2 * count + 2 * count * (count + 1) /
+                (n_points - count - 1)
+            )
+
+    if not numpy.isfinite(score):
+        raise CalculationError(f"The {criterion} selection score is not finite.")
+    return float(score)
+
+
+def _fit_pressure_bounds(
+    model,
+    pressure: ArrayLike,
+    notify: bool = True,
+) -> dict[
+    str,
+    tuple[float, float],
+]:
     """Intersect fitting bounds with the model's pressure-domain constraints.
 
     Parameters
@@ -39,7 +160,9 @@ def _fit_pressure_bounds(model, pressure, notify=True):
         raise ParameterError(f"{model.name} fitting requires finite nonnegative pressures.")
     maximum = numpy.max(pressure)
     if model.requires_relative_pressure and maximum > 1:
-        raise ParameterError(f"{model.name} fitting requires relative pressures between zero and one.")
+        raise ParameterError(
+            f"{model.name} fitting requires relative pressures between zero and one."
+        )
     if parameter is not None and maximum > 0:
         with numpy.errstate(over='ignore'):
             limit = numpy.nextafter(1.0 / maximum, 0.0)
@@ -123,7 +246,9 @@ def _multisite_pressure(model, loading, sites):
         Individual-site inverses at the requested fractional total coverage
         provide model-derived lower and upper pressure brackets.
     """
-    active = [(capacity, affinity, exponent) for capacity, affinity, exponent in sites if capacity > 0 and affinity > 0]
+    active = [(capacity, affinity, exponent)
+              for capacity, affinity, exponent in sites
+              if capacity > 0 and affinity > 0]
     capacity = sum(site[0] for site in active)
 
     def calculate(values):
@@ -143,7 +268,9 @@ def _multisite_pressure(model, loading, sites):
                     total += -n_m * vacancy if near_capacity else n_m * coverage
                     continue
                 site_log_coverage = log_coverage(log_pressure, log_K, t)
-                total += n_m * (math.expm1(site_log_coverage) if near_capacity else math.exp(site_log_coverage))
+                total += n_m * (
+                    math.expm1(site_log_coverage) if near_capacity else math.exp(site_log_coverage)
+                )
             return (capacity - target) + total if near_capacity else total - target
 
         log_fraction = numpy.empty_like(values)
@@ -159,7 +286,10 @@ def _multisite_pressure(model, loading, sites):
         # Widen exact bounds slightly so rounding cannot exclude the root.
         margin = 1e-12 * numpy.maximum(1.0, numpy.maximum(numpy.abs(lower), numpy.abs(upper)))
         roots = model._bracketed_root(
-            residual, values, numpy.log(numpy.nextafter(0.0, 1.0)), numpy.log(numpy.finfo(float).max),
+            residual,
+            values,
+            numpy.log(numpy.nextafter(0.0, 1.0)),
+            numpy.log(numpy.finfo(float).max),
             brackets=(lower - margin, upper + margin),
         )
         return numpy.exp(roots)

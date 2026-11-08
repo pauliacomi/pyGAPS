@@ -188,7 +188,7 @@ def is_model_toth_derivative(model_name: str) -> bool:
     return model_name.lower() in map(str.lower, _TOTH_DERIVATIVE_MODELS)
 
 
-def is_model_class(model):
+def is_model_class(model: object) -> t.TypeGuard[IsothermBaseModel]:
     """
     Check whether the input is derived from the base model.
 
@@ -206,7 +206,7 @@ def is_model_class(model):
     return isinstance(model, IsothermBaseModel)
 
 
-def get_isotherm_model(model_name: str, **params: dict):
+def get_isotherm_model(model_name: str, **params: dict) -> IsothermBaseModel:
     """
     Check whether specified model name exists and return an instance of that model class.
 
@@ -220,7 +220,7 @@ def get_isotherm_model(model_name: str, **params: dict):
 
     Returns
     -------
-    ModelIsotherm
+    IsothermBaseModel
         A specific model.
 
     Raises
@@ -252,8 +252,10 @@ def model_iso(
     param_guess: dict = None,
     param_bounds: dict = None,
     optimization_params: dict = None,
+    residual_mode: str | None = None,
+    selection_criterion: str = 'rmse',
     verbose: bool = False,
-):
+) -> "ModelIsotherm":
     """
     Fits a PointIsotherm with a model.
 
@@ -280,6 +282,11 @@ def model_iso(
         Dictionary to be passed to the minimization function to use in fitting model to data.
         See `here
         <https://docs.scipy.org/doc/scipy/reference/optimize.html#module-scipy.optimize>`__.
+    residual_mode : {'absolute', 'relative', 'log'}, optional
+        Error definition in the native model response; preserves defaults if omitted.
+    selection_criterion : {'rmse', 'aicc', 'legacy'}, optional
+        Multiple-model ranking: common loading RMSE (default), loading-based AICc,
+        or the fit residual-mode RMSE. Does not change single-model fitting.
     verbose : bool
         Prints out extra information about steps taken.
     """
@@ -292,5 +299,7 @@ def model_iso(
         param_guess=param_guess,
         param_bounds=param_bounds,
         optimization_params=optimization_params,
+        residual_mode=residual_mode,
+        selection_criterion=selection_criterion,
         verbose=verbose,
     )

@@ -4,11 +4,15 @@ import abc
 from copy import copy
 
 import numpy
+from numpy.typing import ArrayLike
 from scipy import constants
 from scipy import optimize
 
 from pygaps import logger
 from pygaps.modelling._model_math import _fit_pressure_bounds
+from pygaps.modelling._model_math import _fit_residual
+from pygaps.modelling._model_math import _fit_statistics
+from pygaps.modelling._model_math import _validate_fit_residual
 from pygaps.utilities.exceptions import CalculationError
 from pygaps.utilities.exceptions import ParameterError
 
@@ -37,8 +41,6 @@ class IsothermBaseModel(abc.ABC):
     pressure_range: "tuple[float,float]" = None
     # The loading range on which the model was built.
     loading_range: "tuple[float,float]" = None
-    # Model fit on the provided data
-    rmse: float = None
 
     def __init__(self, **params):
         """Populate instance-specific parameters."""
@@ -66,7 +68,17 @@ class IsothermBaseModel(abc.ABC):
         # Others
         self.pressure_range = params.pop('pressure_range', (numpy.nan, numpy.nan))
         self.loading_range = params.pop('loading_range', (numpy.nan, numpy.nan))
-        self.rmse = params.pop('rmse', numpy.nan)
+        self.fit_info = dict(params.pop('fit_info', None) or {})
+        # TODO Deprecate in a latter version of pygaps
+        if 'rmse' in params:
+            legacy_rmse = params.pop('rmse')
+            logger.warning(
+                "The top-level model 'rmse' parameter is deprecated; use fit_info['rmse']. "
+                "The legacy value has been migrated and will not be written back."
+            )
+            self.fit_info.setdefault('rmse', float(legacy_rmse))
+        self.fit_info.setdefault('rmse', numpy.nan)
+        self.fit_info.setdefault('rmse_residual_mode', numpy.nan)
         self.temperature = None
         if self.requires_temperature:
             self.__init_parameters__(params)
@@ -95,7 +107,7 @@ class IsothermBaseModel(abc.ABC):
 
     def __str__(self):
         """Print model name and parameters."""
-        ret_string = f"{self.name} isotherm model.\nRMSE = {self.rmse:.4g}\nModel parameters:\n"
+        ret_string = f"{self.name} isotherm model.\nRMSE = {self.fit_info['rmse']:.4g}\nModel parameters:\n"
         for param, val in self.params.items():
             ret_string += f"\t{param} = {val:.4g}\n"
         ret_string += (
@@ -109,44 +121,45 @@ class IsothermBaseModel(abc.ABC):
         """Convert model to a dictionary."""
         model_dict = {
             'name': self.name,
-            'rmse': self.rmse,
             'parameters': self.params,
             'pressure_range': self.pressure_range,
             'loading_range': self.loading_range,
         }
         if self.requires_temperature and self.temperature is not None:
             model_dict['temperature'] = self.temperature
+        if self.fit_info is not None:
+            model_dict['fit_info'] = self.fit_info.copy()
         return model_dict
 
     @abc.abstractmethod
-    def loading(self, pressure: float) -> float:
+    def loading(self, pressure: float | ArrayLike) -> float | numpy.ndarray:
         """
         Calculate loading at specified pressure.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
         """
 
     @abc.abstractmethod
-    def pressure(self, loading: float) -> float:
+    def pressure(self, loading: float | ArrayLike) -> float | numpy.ndarray:
         """
         Calculate pressure at specified loading.
 
         Parameters
         ----------
-        loading : float
+        loading : float or ndarray
             The loading at which to calculate the pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Pressure at specified loading.
         """
 
@@ -426,14 +439,14 @@ class IsothermBaseModel(abc.ABC):
 
     def fit(
         self,
-        pressure: "list[float]",
-        loading: "list[float]",
-        param_guess: "list[float]",
-        optimization_params: dict = None,
+        pressure: ArrayLike,
+        loading: ArrayLike,
+        param_guess: dict[str, float],
+        optimization_params: dict | None = None,
+        initial_guesses: list[dict[str, float]] | None = None,
+        residual_mode: str | None = None,
         verbose: bool = False,
-        *,
-        initial_guesses=None,
-    ):
+    ) -> None:
         """
         Fit model to data using nonlinear optimization with least squares loss function.
 
@@ -446,15 +459,17 @@ class IsothermBaseModel(abc.ABC):
             The pressures of each point.
         loading : ndarray
             The loading for each point.
-        param_guess : ndarray
+        param_guess : dict
             The initial guess for the fitting function.
         optimization_params : dict
             Custom parameters to pass to SciPy.optimize.least_squares.
-        verbose : bool, optional
-            Prints out extra information about steps taken.
         initial_guesses : list of dict, optional
             Automatic starting candidates. The successful result with lowest
             optimizer cost is retained. An explicit optimizer x0 takes precedence.
+        residual_mode : {'absolute', 'relative', 'log'}, optional
+            Residual in the model's native response. Defaults to absolute.
+        verbose : bool, optional
+            Prints out extra information about steps taken.
 
         Raises
         ------
@@ -468,6 +483,11 @@ class IsothermBaseModel(abc.ABC):
         if verbose:
             logger.info(f"Attempting to model using {self.name}.")
 
+        pressure = numpy.asarray(pressure, dtype=float)
+        loading = numpy.asarray(loading, dtype=float)
+        if pressure.ndim != 1 or pressure.shape != loading.shape:
+            raise ParameterError("Fitting requires matching one-dimensional pressure and loading arrays.")
+
         param_names = list(self.params)
         guess = numpy.array([param_guess[p] for p in param_names])
         effective_bounds = _fit_pressure_bounds(self, pressure)
@@ -475,17 +495,21 @@ class IsothermBaseModel(abc.ABC):
         trial_model = copy(self)
         trial_model.params = self.params.copy()
 
+        # Choose the native response before applying the requested error model.
         if self.calculates == "loading":
-            fit_func_base = lambda pr, ld: trial_model.loading(pr) - ld
-            model_range = self.loading_range[1] - self.loading_range[0]
+            observed = numpy.asarray(loading, dtype=float)
+            predict = lambda pr, ld: trial_model.loading(pr)
         elif self.calculates == "pressure":
-            fit_func_base = lambda pr, ld: trial_model.pressure(ld) - pr
-            model_range = self.pressure_range[1] - self.pressure_range[0]
+            observed = numpy.asarray(pressure, dtype=float)
+            predict = lambda pr, ld: trial_model.pressure(ld)
+
+        residual_mode = 'absolute' if residual_mode is None else residual_mode
+        _validate_fit_residual(observed, residual_mode)
 
         def fit_func(x, pressure, loading):
             for i, _ in enumerate(param_names):
                 trial_model.params[param_names[i]] = x[i]
-            return fit_func_base(pressure, loading)
+            return _fit_residual(predict(pressure, loading), observed, residual_mode)
 
         fit_args = {
             "fun": fit_func,  # fitting function
@@ -543,17 +567,26 @@ class IsothermBaseModel(abc.ABC):
         if not results:
             raise CalculationError(f"All automatic starts for {self.name} failed:\n" + "\n".join(failures))
         opt_res = min(results, key=lambda result: result.cost)
-        rmse = numpy.sqrt(numpy.sum((opt_res.fun) ** 2) / len(loading)) / model_range
 
-        # assign params
+        # The last attempted start need not be the winner; re-evaluate the winning parameters.
+        trial_model.params.update(zip(param_names, opt_res.x))
+        predicted = predict(pressure, loading)
+        residuals = _fit_residual(predicted, observed, residual_mode)
+        fit_info = _fit_statistics(
+            predicted, observed, residuals, residual_mode, opt_res.cost,
+        )
+
+        # Publish parameters and both metrics together, only after successful evaluation.
         for i, _ in enumerate(param_names):
             self.params[param_names[i]] = opt_res.x[i]
 
-        # calculate RMSE
-        self.rmse = rmse
+        self.fit_info = fit_info
 
         if verbose:
-            logger.info(f"Model {self.name} success, RMSE is {self.rmse:.3g}")
+            logger.info(
+                f"Model {self.name} success, native-response RMSE is {self.fit_info['rmse']:.3g}; "
+                f"residual-mode RMSE is {self.fit_info['rmse_residual_mode']:.3g}"
+            )
 
     def fit_leastsq(self, leastsq_args: dict):
         """Try fitting parameters using least squares."""

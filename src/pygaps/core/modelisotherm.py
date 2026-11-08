@@ -2,9 +2,12 @@
 
 import typing as t
 from copy import copy
+from inspect import signature
 
 import numpy
 import pandas
+from numpy.typing import ArrayLike
+from scipy import optimize
 
 from pygaps import logger
 from pygaps.core.baseisotherm import BaseIsotherm
@@ -13,6 +16,8 @@ from pygaps.modelling import get_isotherm_model
 from pygaps.modelling import is_model
 from pygaps.modelling import is_model_class
 from pygaps.modelling._model_math import _fit_pressure_bounds
+from pygaps.modelling._model_math import _model_selection_score
+from pygaps.modelling._model_math import _validate_fit_residual
 from pygaps.units.converter_mode import c_loading_material
 from pygaps.units.converter_mode import c_pressure
 from pygaps.utilities.exceptions import CalculationError
@@ -64,6 +69,8 @@ class ModelIsotherm(BaseIsotherm):
         Dictionary to be passed to the minimization function to use in fitting model to data.
         See `here
         <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__.
+    residual_mode : {'absolute', 'relative', 'log'}, optional
+        Error definition for fitting. Defaults to absolute.
     pressure_mode : str, optional
         The pressure mode, either 'absolute' pressure or 'relative'
         ('relative%') in the form of p/p0.
@@ -96,19 +103,20 @@ class ModelIsotherm(BaseIsotherm):
 
     def __init__(
         self,
-        pressure: list[float] = None,
-        loading: list[float] = None,
-        isotherm_data: pandas.DataFrame = None,
-        pressure_key: str = None,
-        loading_key: str = None,
+        pressure: list[float] | ArrayLike | None = None,
+        loading: list[float] | ArrayLike | None = None,
+        isotherm_data: pandas.DataFrame | None = None,
+        pressure_key: str | None = None,
+        loading_key: str | None = None,
         branch: str = 'ads',
         model: t.Union[str, list[str], t.Any] = None,
         param_guess: dict = None,
         param_bounds: dict = None,
         optimization_params: dict = None,
+        residual_mode: str | None = None,
         verbose: bool = False,
         **other_properties,
-    ):
+    ) -> None:
         """
         Instantiate a ModelIsotherm by fitting a model to the provided data.
 
@@ -125,52 +133,16 @@ class ModelIsotherm(BaseIsotherm):
                 "Specify a model to fit to the pure-component isotherm data. e.g. model=\"Langmuir\""
             )
 
-        if isotherm_data is not None:
-            if None in [pressure_key, loading_key]:
-                raise ParameterError(
-                    "Pass loading_key and pressure_key, the names of the loading and pressure columns in the DataFrame, to the constructor."
-                )
-
-            data = isotherm_data.copy()
-            # If branch column is already set
-            if 'branch' not in isotherm_data.columns:
-                data['branch'] = self._splitdata(data, pressure_key)
-
-            if branch == 'ads':
-                data = data.loc[data['branch'] == 0]
-            elif branch == 'des':
-                data = data.loc[data['branch'] == 1]
-            else:
-                raise ParameterError("ModelIsotherm branch must be singular: 'ads' or 'des'.")
-
-            if data.empty:
-                raise ParameterError("The required isotherm branch does not contain any points.")
-
-            # Get just the pressure and loading columns
-            pressure = data[pressure_key].values
-            loading = data[loading_key].values
-
-            process = True
-
-        elif pressure is not None or loading is not None:
-            if pressure is None or loading is None:
-                raise ParameterError(
-                    "If you've chosen to pass loading and pressure directly as arrays, make sure both are specified!"
-                )
-            if len(pressure) != len(loading):
-                raise ParameterError("Pressure and loading arrays are not equal!")
-
-            # Ensure we are dealing with numpy arrays
-            pressure = numpy.asarray(pressure)
-            loading = numpy.asarray(loading)
-
-            process = True
+        if isotherm_data is not None or pressure is not None or loading is not None:
+            pressure, loading = self._prepare_fit_data(
+                pressure, loading, isotherm_data, pressure_key, loading_key, branch,
+            )
 
         elif is_model_class(model):
+            if residual_mode is not None:
+                raise ParameterError("Residual options require observations to fit, not an already fitted model.")
             self.model = copy(model) if model.requires_temperature else model
             self.branch = branch
-
-            process = False
 
         else:
             raise ParameterError(
@@ -179,7 +151,7 @@ class ModelIsotherm(BaseIsotherm):
                 "Alternatively, pass an isotherm model instance."
             )
 
-        if process:
+        if pressure is not None and loading is not None:
             # Branch the isotherm model is based on.
             self.branch = branch
 
@@ -206,9 +178,12 @@ class ModelIsotherm(BaseIsotherm):
                 )
         self.model.__init_parameters__({**other_properties, 'temperature': self.temperature, 'temperature_unit': 'K'})
 
-        if process:
+        if pressure is not None and loading is not None:
             _fit_pressure_bounds(self.model, pressure, notify=False)
             fit_options = {}
+            if residual_mode is not None:
+                fit_options.update(residual_mode=residual_mode)
+
             # Dictionary of parameters as a starting point for data fitting.
             if param_guess:
                 for param in param_guess.keys():
@@ -233,8 +208,8 @@ class ModelIsotherm(BaseIsotherm):
                 pressure,
                 loading,
                 param_guess,
-                optimization_params,
-                verbose,
+                optimization_params=optimization_params,
+                verbose=verbose,
                 **fit_options,
             )
 
@@ -245,21 +220,78 @@ class ModelIsotherm(BaseIsotherm):
             plot_model_guesses([self], pressure, loading)
 
     @classmethod
+    def _prepare_fit_data(
+        cls,
+        pressure: list[float] | ArrayLike | None,
+        loading: list[float] | ArrayLike | None,
+        isotherm_data: pandas.DataFrame | None,
+        pressure_key: str | None,
+        loading_key: str | None,
+        branch: str,
+    ) -> tuple[numpy.ndarray, numpy.ndarray]:
+        """Select observations once so fitting and scoring stay aligned."""
+        if isotherm_data is not None:
+            if pressure_key is None or loading_key is None:
+                raise ParameterError(
+                    "Pass loading_key and pressure_key, the names of the loading and pressure columns in the DataFrame, to the constructor."
+                )
+
+            data = isotherm_data.copy()
+
+            # If branch column is already set
+            if 'branch' not in isotherm_data.columns:
+                data['branch'] = cls._splitdata(data, pressure_key)
+
+            if branch == 'ads':
+                selected = data['branch'] == 0
+            elif branch == 'des':
+                selected = data['branch'] == 1
+            else:
+                raise ParameterError("ModelIsotherm branch must be singular: 'ads' or 'des'.")
+
+            data = data.loc[selected]
+
+            if data.empty:
+                raise ParameterError("The required isotherm branch does not contain any points.")
+
+            # Get just the pressure and loading columns
+            pressure = numpy.asarray(data[pressure_key].values, dtype=float)
+            loading = numpy.asarray(data[loading_key].values, dtype=float)
+
+        else:
+            if pressure is None or loading is None:
+                raise ParameterError(
+                    "If you've chosen to pass loading and pressure directly as arrays, make sure both are specified!"
+                )
+            if len(pressure) != len(loading):
+                raise ParameterError("Pressure and loading arrays are not equal!")
+
+        pressure = numpy.asarray(pressure, dtype=float)
+        loading = numpy.asarray(loading, dtype=float)
+        _validate_fit_residual(pressure, 'absolute')
+        _validate_fit_residual(loading, 'absolute')
+        if pressure.shape != loading.shape:
+            raise ParameterError("Pressure and loading arrays are not equal!")
+
+        return pressure, loading
+
+    @classmethod
     def from_isotherm(
         cls,
         isotherm: BaseIsotherm,
-        pressure: list[float] = None,
-        loading: list[float] = None,
-        isotherm_data: pandas.DataFrame = None,
-        pressure_key: str = None,
-        loading_key: str = None,
+        pressure: list[float] | ArrayLike | None = None,
+        loading: list[float] | ArrayLike | None = None,
+        isotherm_data: pandas.DataFrame | None = None,
+        pressure_key: str | None = None,
+        loading_key: str | None = None,
         branch: str = 'ads',
         model: t.Union[str, list[str], t.Any] = None,
         param_guess: dict = None,
         param_bounds: dict = None,
         optimization_params: dict = None,
+        residual_mode: str | None = None,
         verbose: bool = False,
-    ):
+    ) -> "ModelIsotherm":
         """Construct a ModelIsotherm using a parent isotherm as the template for all the parameters.
 
         Parameters
@@ -292,6 +324,8 @@ class ModelIsotherm(BaseIsotherm):
             See `here
             <https://docs.scipy.org/doc/scipy/reference/optimize.html#module-scipy.optimize>`__.
             Defaults to "Nelder-Mead".
+        residual_mode : {'absolute', 'relative', 'log'}, optional
+            Native-response residual definition; preserves model defaults if omitted.
         verbose : bool
             Prints out extra information about steps taken.
         """
@@ -307,6 +341,7 @@ class ModelIsotherm(BaseIsotherm):
         iso_params['param_guess'] = param_guess
         iso_params['param_bounds'] = param_bounds
         iso_params['optimization_params'] = optimization_params
+        iso_params['residual_mode'] = residual_mode
         iso_params['branch'] = branch
         iso_params['verbose'] = verbose
 
@@ -321,8 +356,10 @@ class ModelIsotherm(BaseIsotherm):
         param_guess: dict = None,
         param_bounds: dict = None,
         optimization_params: dict = None,
+        residual_mode: str | None = None,
+        selection_criterion: str = 'rmse',
         verbose: bool = False,
-    ):
+    ) -> "ModelIsotherm":
         """Construct a ModelIsotherm using data from a PointIsotherm and all its parameters.
 
         Parameters
@@ -348,6 +385,11 @@ class ModelIsotherm(BaseIsotherm):
             Dictionary to be passed to the minimization function to use in fitting model to data.
             See `here
             <https://docs.scipy.org/doc/scipy/reference/optimize.html#module-scipy.optimize>`__.
+        residual_mode : {'absolute', 'relative', 'log'}, optional
+            Native-response residual definition; preserves model defaults if omitted.
+        selection_criterion : {'rmse', 'aicc', 'legacy'}, optional
+            Rank multiple models by common loading RMSE (default), loading-based
+            AICc, or their fit residual-mode RMSE. Does not change single-model fitting.
         verbose : bool
             Prints out extra information about steps taken.
         """
@@ -367,6 +409,7 @@ class ModelIsotherm(BaseIsotherm):
                     param_guess=param_guess,
                     param_bounds=param_bounds,
                     optimization_params=optimization_params,
+                    residual_mode=residual_mode,
                     verbose=verbose,
                     **iso_params,
                 )
@@ -377,6 +420,8 @@ class ModelIsotherm(BaseIsotherm):
             param_guess=param_guess,
             param_bounds=param_bounds,
             optimization_params=optimization_params,
+            residual_mode=residual_mode,
+            selection_criterion=selection_criterion,
             verbose=verbose,
             **iso_params,
         )
@@ -384,22 +429,25 @@ class ModelIsotherm(BaseIsotherm):
     @classmethod
     def guess(
         cls,
-        pressure: list[float] = None,
-        loading: list[float] = None,
-        isotherm_data: pandas.DataFrame = None,
-        pressure_key: str = None,
-        loading_key: str = None,
+        pressure: list[float] | ArrayLike | None = None,
+        loading: list[float] | ArrayLike | None = None,
+        isotherm_data: pandas.DataFrame | None = None,
+        pressure_key: str | None = None,
+        loading_key: str | None = None,
         branch: str = 'ads',
         models: t.Union[str, list[str]] = 'guess',
         optimization_params: dict = None,
         param_bounds: dict = None,
-        verbose: bool = False,
         param_guess: dict = None,
+        residual_mode: str | None = None,
+        selection_criterion: str = 'rmse',
+        verbose: bool = False,
         **other_properties,
-    ):
-        """Attempt to model the data using supplied list of model names, then return the one with the best RMS fit.
+    ) -> "ModelIsotherm":
+        """Fit candidate models and return the one with the lowest selection score.
 
         May take a long time depending on the number of datapoints.
+        By default every candidate is scored on the same loading observations.
 
         Parameters
         ----------
@@ -435,12 +483,26 @@ class ModelIsotherm(BaseIsotherm):
         param_bounds : dict, optional
             Parameter-name overrides for model-default bounds. Each entry applies
             to candidates with that parameter; unknown names are rejected.
+        residual_mode : {'absolute', 'relative', 'log'}, optional
+            Residual definition in each candidate's native response.
+        selection_criterion : {'rmse', 'aicc', 'legacy'}, optional
+            Common loading RMSE, loading-based AICc with estimated variance, or
+            each candidate's fit residual-mode RMSE. AICc assumes independent Gaussian loading
+            errors and is approximate for fits optimized on a different objective.
         verbose : bool, optional
             Prints out extra information about steps taken.
         other_properties:
             Any other parameters of the isotherm which should be stored internally.
         """
+        if selection_criterion not in ('rmse', 'aicc', 'legacy'):
+            raise ParameterError("selection_criterion must be 'rmse', 'aicc' or 'legacy'.")
+
+        # Prepare one branch once; fitting and scoring must use exactly the same rows.
+        pressure, loading = cls._prepare_fit_data(
+            pressure, loading, isotherm_data, pressure_key, loading_key, branch,
+        )
         attempts = []
+        failures = []
         if models == 'guess':
             guess_models = _GUESS_MODELS
         else:
@@ -458,6 +520,22 @@ class ModelIsotherm(BaseIsotherm):
         model_parameters = {
             model: get_isotherm_model(model).param_names for model in guess_models
         }
+        optimizer_options = set(signature(optimize.least_squares).parameters)
+        if guess_models and all(get_isotherm_model(model).name == 'Virial' for model in guess_models):
+            optimizer_options.add('add_point')  # Retain Virial's deprecated compatibility option.
+        unsupported_options = set(optimization_params or {}) - optimizer_options
+        if unsupported_options:
+            raise ParameterError(f"Unknown optimizer options: {', '.join(sorted(unsupported_options))}.")
+
+        # Reject global residual mistakes before isolating candidate failures.
+        for model in guess_models:
+            candidate = get_isotherm_model(model)
+            mode = ('log' if candidate.name == 'Virial' else 'absolute') if residual_mode is None else residual_mode
+            if candidate.name == 'Virial' and residual_mode is None:
+                mode = 'absolute'  # The legacy Virial fit filters nonpositive points.
+            response = loading if candidate.calculates == 'loading' else pressure
+            _validate_fit_residual(response, mode)
+
         known_parameters = {param for params in model_parameters.values() for param in params}
         for overrides in (param_guess, param_bounds):
             if overrides:
@@ -468,7 +546,9 @@ class ModelIsotherm(BaseIsotherm):
         for model in guess_models:
             candidate = get_isotherm_model(model)
             if candidate.requires_relative_pressure and other_properties.get('pressure_mode', 'absolute') != 'relative':
-                logger.info(f"Skipping {model}: normalized relative pressure is required.")
+                reason = "Normalized relative pressure is required."
+                failures.append(f"{candidate.name}: skipped: {reason}")
+                logger.info(f"Skipping {model}: {reason}")
                 continue
             params = model_parameters[model]
             model_guess = {key: value for key, value in (param_guess or {}).items() if key in params}
@@ -477,40 +557,79 @@ class ModelIsotherm(BaseIsotherm):
                 isotherm = cls(
                     pressure=pressure,
                     loading=loading,
-                    isotherm_data=isotherm_data,
-                    pressure_key=pressure_key,
-                    loading_key=loading_key,
                     model=model,
                     param_guess=model_guess,
                     param_bounds=model_bounds,
                     optimization_params=optimization_params,
+                    residual_mode=residual_mode,
                     branch=branch,
                     verbose=verbose,
                     plot_fit=False,  # we don't want to plot at this stage
                     **other_properties,
                 )
 
-                attempts.append(isotherm)
+            except (CalculationError, ParameterError) as err:
+                failures.append(f"{candidate.name}: failed: {err}")
+                logger.warning(f"Modelling using {model} failed: {err}")
+                continue
 
-            except CalculationError as err:
-                logger.info(f"Modelling using {model} failed.")
-                if verbose:
-                    logger.info(f"\n{err}")
+            try:
+                score = _model_selection_score(isotherm.model, pressure, loading, selection_criterion)
+            except (CalculationError, NotImplementedError) as err:
+                failures.append(f"{candidate.name}: unscorable: {err}")
+                logger.warning(f"Cannot score {model}: {err}")
+                continue
+
+            if selection_criterion == 'aicc':
+                # This evaluates existing fits; it does not refit them under a new likelihood.
+                info = isotherm.model.fit_info
+                approximate = (
+                    isotherm.model.calculates != 'loading'
+                    or info['residual_mode'] != 'absolute'
+                    or (optimization_params or {}).get('loss', 'linear') != 'linear'
+                )
+                if approximate:
+                    logger.warning(
+                        f"{model} loading-based AICc is approximate: the fitting objective "
+                        "does not match unweighted Gaussian loading errors."
+                    )
+
+            attempts.append((isotherm, score))
 
         if not attempts:
-            raise CalculationError("No model could be reliably fit on the isotherm.")
+            reasons = "\n".join(failures)
+            raise CalculationError(f"No model could be reliably fit and scored on the isotherm.\n{reasons}")
 
-        errors = [x.model.rmse for x in attempts]
-        best_fit = attempts[errors.index(min(errors))]
+        best_fit, best_score = min(attempts, key=lambda attempt: attempt[1])
+
+        # Report ambiguity without retaining selection state on the fitted model.
+        near_ties = []
+        if selection_criterion == 'aicc':
+            for isotherm, score in attempts:
+                if isotherm is not best_fit and score - best_score < 2:
+                    near_ties.append(isotherm.model.name)
+            if near_ties:
+                logger.warning(f"AICc near-ties (delta < 2) with {best_fit.model.name}: {', '.join(near_ties)}.")
 
         if verbose:
-            if loading is None:
-                pressure = isotherm_data[pressure_key]
-                loading = isotherm_data[loading_key]
             from pygaps.graphing.model_graphs import plot_model_guesses
 
-            plot_model_guesses(attempts, pressure, loading)
-            logger.info(f"Best model fit is {best_fit.model.name}.")
+            score_basis = 'fit-residual' if selection_criterion == 'legacy' else 'loading'
+            logger.info(f"Model selection ({selection_criterion}, score-basis={score_basis}):")
+            for isotherm, score in attempts:
+                delta = f", delta={score - best_score:.5g}" if selection_criterion == 'aicc' else ''
+                logger.info(
+                    f"  {isotherm.model.name}: score={score:.8g}, "
+                    f"parameters={len(isotherm.model.param_names)}, observations={len(loading)}{delta}"
+                )
+            for failure in failures:
+                logger.info(f"  {failure}")
+
+            plot_model_guesses([attempt[0] for attempt in attempts], pressure, loading)
+            logger.info(
+                f"Best model fit is {best_fit.model.name} "
+                f"({selection_criterion} score: {best_score:.5g})."
+            )
 
         return best_fit
 

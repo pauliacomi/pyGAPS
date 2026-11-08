@@ -1,5 +1,7 @@
 """Tests relating to the ModelIsotherm class."""
 
+from inspect import signature
+
 import numpy
 import pandas
 import pytest
@@ -10,6 +12,7 @@ import pygaps
 import pygaps.modelling as pgm
 import pygaps.parsing as pgp
 import pygaps.utilities.exceptions as pgEx
+from pygaps.modelling._model_math import _model_selection_score
 
 from ..characterisation.conftest import DATA
 from ..modelling.conftest import MODEL_CONTEXT
@@ -47,10 +50,250 @@ class TestModelConvenience:
     def test_model_isotherm(self, basic_pointisotherm):
         pgm.model_iso(basic_pointisotherm, model="Henry")
 
+    def test_fitting_interfaces_have_no_sigma(self):
+        for fitting_function in (
+            pgm.model_iso,
+            pygaps.ModelIsotherm,
+            pygaps.ModelIsotherm.from_isotherm,
+            pygaps.ModelIsotherm.from_pointisotherm,
+            pygaps.ModelIsotherm.guess,
+            pgm.IsothermBaseModel.fit,
+            pgm.get_isotherm_model('Virial').fit,
+        ):
+            assert 'sigma' not in signature(fitting_function).parameters
+
 
 @pytest.mark.core
 class TestModelIsotherm:
     """Test the ModelIsotherm class."""
+
+    def test_selection_score_formulae(self):
+        pressure = numpy.array([0.1, 0.3, 0.6, 1, 2, 4])
+        loading = numpy.array([0.3, 0.7, 1.4, 2.2, 4.1, 8.3])
+        model = pgm.get_isotherm_model(
+            'Henry', parameters={'K': 2}, fit_info={'rmse_residual_mode': 123},
+        )
+        errors = model.loading(pressure) - loading
+        rmse = _model_selection_score(model, pressure, loading, 'rmse')
+        assert rmse == pytest.approx(numpy.sqrt(numpy.mean(errors**2)))
+        assert _model_selection_score(model, pressure, loading, 'legacy') == 123
+        # One curve parameter plus the estimated Gaussian variance.
+        n, k = len(loading), 2
+        expected = n * numpy.log(numpy.mean(errors**2)) + 2 * k + 2 * k * (k + 1) / (n - k - 1)
+        assert _model_selection_score(model, pressure, loading, 'aicc') == pytest.approx(expected)
+        with pytest.raises(pgEx.CalculationError, match='more than 3'):
+            _model_selection_score(model, pressure[:3], loading[:3], 'aicc')
+        with pytest.raises(pgEx.ParameterError, match='zero residual variance'):
+            _model_selection_score(model, pressure, model.loading(pressure), 'aicc')
+        huge = _model_selection_score(model, pressure * 1e150, loading * 1e150, 'aicc')
+        assert huge == pytest.approx(expected + n * 2 * numpy.log(1e150))
+
+    def test_selection_common_loading_and_legacy(self, isotherm_parameters, monkeypatch, caplog):
+        pressure = numpy.geomspace(0.01, 10, 32)
+        reference = pgm.get_isotherm_model('FHVST', parameters={'n_m': 5, 'K': 3, 'a1v': 0.5})
+        loading = reference.loading(pressure)
+        original = pgm.IsothermBaseModel.fit
+
+        def capture(model, *args, **kwargs):
+            original(model, *args, **kwargs)
+            # Deliberately misleading fit-objective metrics must not affect common scoring.
+            model.fit_info['rmse_residual_mode'] = 0 if model.name == 'Henry' else 100
+
+        monkeypatch.setattr(pgm.IsothermBaseModel, 'fit', capture)
+        monkeypatch.setattr('pygaps.graphing.model_graphs.plot_model_guesses', lambda *args: None)
+        for criterion in ('rmse', 'legacy', 'aicc'):
+            caplog.clear()
+            fitted = pygaps.ModelIsotherm.guess(
+                pressure=pressure, loading=loading, models=['Henry', 'FHVST'],
+                selection_criterion=criterion, verbose=True, **isotherm_parameters,
+            )
+            assert fitted.model.name == ('Henry' if criterion == 'legacy' else 'FHVST')
+            basis = 'fit-residual' if criterion == 'legacy' else 'loading'
+            assert f"Model selection ({criterion}, score-basis={basis})" in caplog.text
+            assert 'selection' not in fitted.model.fit_info
+            assert 'selection' not in fitted.model.to_dict()['fit_info']
+            assert 'selection_criterion' not in fitted.properties
+            if criterion == 'rmse':
+                for name in ('Henry', 'FHVST'):
+                    model = fitted.model if name == 'FHVST' else pgm.get_isotherm_model(
+                        'Henry', parameters={'K': numpy.dot(pressure, loading) / numpy.dot(pressure, pressure)},
+                    )
+                    expected = numpy.sqrt(numpy.mean((model.loading(pressure) - loading)**2))
+                    line = next(record.message for record in caplog.records if record.message.startswith(f"  {name}: score="))
+                    score = float(line.split('score=')[1].split(',')[0])
+                    assert score == pytest.approx(expected, abs=1e-8)
+                    assert 'observations=32' in line
+            if criterion == 'aicc':
+                assert 'FHVST loading-based AICc is approximate' in caplog.text
+                assert 'Henry loading-based AICc is approximate' not in caplog.text
+
+    def test_selection_aicc_near_ties_and_caveats(self, isotherm_parameters, monkeypatch, caplog):
+        pressure = numpy.linspace(0.1, 1, 20)
+        loading = 2 * pressure
+        n = len(loading)
+        penalty = lambda k: 2 * k + 2 * k * (k + 1) / (n - k - 1)
+        ratio = numpy.exp((-1 - penalty(3) + penalty(2)) / (2 * n))
+
+        def fit(model, *args, **kwargs):
+            model.params = {key: 1 for key in model.param_names}
+            model.fit_info = {'rmse': 1, 'residual_mode': kwargs.get('residual_mode') or 'absolute'}
+
+        monkeypatch.setattr(pgm.IsothermBaseModel, 'fit', fit)
+        monkeypatch.setattr('pygaps.graphing.model_graphs.plot_model_guesses', lambda *args: None)
+        monkeypatch.setattr(type(pgm.get_isotherm_model('Henry')), 'loading', lambda self, p: 2 * p + 0.01)
+        monkeypatch.setattr(type(pgm.get_isotherm_model('Langmuir')), 'loading', lambda self, p: 2 * p + 0.01 * ratio)
+        for mode, loss, approximate in ((None, 'linear', False), ('relative', 'linear', True), (None, 'soft_l1', True)):
+            caplog.clear()
+            fitted = pygaps.ModelIsotherm.guess(
+                pressure=pressure, loading=loading, models=['Henry', 'Langmuir'],
+                residual_mode=mode, optimization_params={'loss': loss},
+                selection_criterion='aicc', verbose=True, **isotherm_parameters,
+            )
+            assert fitted.model.name == 'Langmuir'
+            assert 'AICc near-ties (delta < 2) with Langmuir: Henry.' in caplog.text
+            for name, expected_delta in (('Henry', 1), ('Langmuir', 0)):
+                line = next(record.message for record in caplog.records if record.message.startswith(f"  {name}: score="))
+                assert float(line.split('delta=')[1]) == pytest.approx(expected_delta)
+            assert ('fitting objective' in caplog.text) == approximate
+
+    def test_selection_failure_isolation_and_validation(self, isotherm_parameters, monkeypatch, caplog):
+        pressure = numpy.linspace(0.1, 1, 8)
+        loading = 2 * pressure
+
+        def fit(model, *args, **kwargs):
+            if model.name == 'Toth':
+                raise pgEx.ParameterError('candidate-specific invalid bounds')
+            model.params = {key: 1 for key in model.param_names}
+            model.fit_info = {'rmse': 0.1, 'residual_mode': 'absolute'}
+
+        monkeypatch.setattr(pgm.IsothermBaseModel, 'fit', fit)
+        monkeypatch.setattr(
+            type(pgm.get_isotherm_model('Langmuir')), 'loading',
+            lambda self, p: numpy.full_like(p, numpy.nan),
+        )
+        options = dict(pressure=pressure, loading=loading, **isotherm_parameters)
+        fitted = pygaps.ModelIsotherm.guess(models=['Toth', 'Langmuir', 'DR', 'Henry'], **options)
+        assert fitted.model.name == 'Henry'
+        assert 'selection' not in fitted.model.fit_info
+        assert 'Modelling using Toth failed: candidate-specific invalid bounds' in caplog.text
+        assert 'Cannot score Langmuir:' in caplog.text
+        assert 'Skipping DR:' in caplog.text
+        assert 'Model selection (' not in caplog.text
+
+        monkeypatch.setattr('pygaps.graphing.model_graphs.plot_model_guesses', lambda *args: None)
+        pygaps.ModelIsotherm.guess(models=['Toth', 'Langmuir', 'DR', 'Henry'], verbose=True, **options)
+        for status in ('Toth: failed:', 'Langmuir: unscorable:', 'DR: skipped:', 'Henry: score='):
+            assert f"  {status}" in caplog.text
+        with pytest.raises(pgEx.CalculationError, match='candidate-specific invalid bounds'):
+            pygaps.ModelIsotherm.guess(models=['Toth', 'Langmuir'], **options)
+        with pytest.raises(pgEx.ParameterError, match='zero residual variance'):
+            pygaps.ModelIsotherm.guess(
+                pressure=pressure, loading=pressure, models=['Henry', 'Langmuir'],
+                selection_criterion='aicc', **isotherm_parameters,
+            )
+        for overrides in (
+            {'selection_criterion': 'invalid'}, {'residual_mode': ''},
+            {'optimization_params': {'typo': 1}},
+        ):
+            with pytest.raises(pgEx.ParameterError):
+                pygaps.ModelIsotherm.guess(models=['Henry'], **options, **overrides)
+
+    def test_selection_entrypoints_and_branch_alignment(
+        self, langmuir_pointisotherm, isotherm_parameters, monkeypatch, caplog,
+    ):
+        source = langmuir_pointisotherm
+        monkeypatch.setattr('pygaps.graphing.model_graphs.plot_model_guesses', lambda *args: None)
+        for fit in (
+            pgm.model_iso(source, model=['Henry', 'Langmuir'], selection_criterion='aicc', verbose=True),
+            pygaps.ModelIsotherm.from_pointisotherm(
+                source, model=['Henry', 'Langmuir'], selection_criterion='legacy', verbose=True,
+            ),
+        ):
+            assert 'selection' not in fit.model.fit_info
+        assert 'Model selection (aicc, score-basis=loading)' in caplog.text
+        assert 'Model selection (legacy, score-basis=fit-residual)' in caplog.text
+        single = pgm.model_iso(source, model='Henry', selection_criterion='aicc')
+        assert 'selection_criterion' not in single.properties
+        assert 'selection' not in single.model.fit_info
+
+        data = pandas.DataFrame(
+            {'p': [0.2, 1, 0.4, 0.8], 'n': [0.5, 2.2, 0.9, 1.5], 'branch': [0, 0, 1, 1]},
+            index=[9, 3, 9, 2],
+        )
+        caplog.clear()
+        fitted = pygaps.ModelIsotherm.guess(
+            isotherm_data=data, pressure=[100], loading=[100], pressure_key='p', loading_key='n',
+            branch='des', models=['Henry'], verbose=True, **isotherm_parameters,
+        )
+        p, n = numpy.array([0.4, 0.8]), numpy.array([0.9, 1.5])
+        expected_k = numpy.dot(p, n) / numpy.dot(p, p)
+        assert fitted.model.params['K'] == pytest.approx(expected_k)
+        line = next(record.message for record in caplog.records if record.message.startswith("  Henry: score="))
+        assert 'observations=2' in line
+        assert float(line.split('score=')[1].split(',')[0]) == pytest.approx(
+            numpy.sqrt(numpy.mean((fitted.model.loading(p) - n)**2)),
+        )
+
+    def test_selection_rejects_partial_virial_inverse(self, isotherm_parameters, caplog):
+        pressure = numpy.geomspace(0.01, 10, 40)
+        loading = pressure * (
+            1 + 0.2 * numpy.sin(numpy.log10(pressure))
+            + 0.05 * numpy.random.default_rng(0).normal(size=40)
+        )
+        for names in (['Henry', 'Virial'], ['Virial', 'Henry']):
+            caplog.clear()
+            fitted = pygaps.ModelIsotherm.guess(
+                pressure=pressure, loading=loading, models=names, **isotherm_parameters,
+            )
+            assert fitted.model.name == 'Henry'
+            assert 'Cannot score Virial:' in caplog.text
+            assert 'every observed pressure' in caplog.text
+            assert fitted.model.fit_info['n_points'] == len(loading)
+        caplog.clear()
+        legacy = pygaps.ModelIsotherm.guess(
+            pressure=pressure, loading=loading, models=['Henry', 'Virial'],
+            selection_criterion='legacy', **isotherm_parameters,
+        )
+        assert legacy.model.name in ('Henry', 'Virial')
+        assert 'Cannot score' not in caplog.text
+        assert 'selection' not in legacy.model.fit_info
+
+    def test_residual_options_entrypoints(self, langmuir_pointisotherm):
+        source = langmuir_pointisotherm
+        data = source.data(branch='ads')
+        pressure = data[source.pressure_key].to_numpy()
+        loading = data[source.loading_key].to_numpy()
+        options = {'model': 'Henry', 'residual_mode': 'relative'}
+        expected = numpy.sum(pressure / loading) / numpy.sum((pressure / loading)**2)
+        fitted = [
+            pgm.model_iso(source, **options),
+            pygaps.ModelIsotherm.from_pointisotherm(source, **options),
+            pygaps.ModelIsotherm.from_isotherm(source, pressure=pressure, loading=loading, **options),
+            pygaps.ModelIsotherm(pressure=pressure, loading=loading, **source.to_dict(), **options),
+            pygaps.ModelIsotherm.guess(pressure=pressure, loading=loading, models=['Henry'],
+                                      residual_mode='relative', **source.to_dict()),
+            pgm.model_iso(source, model=['Henry'], residual_mode='relative'),
+        ]
+        for isotherm in fitted:
+            assert isotherm.model.params['K'] == pytest.approx(expected)
+            assert isotherm.model.fit_info['residual_mode'] == 'relative'
+        with pytest.raises(pgEx.ParameterError, match='require observations'):
+            pygaps.ModelIsotherm(model=fitted[0].model, residual_mode='log', **source.to_dict())
+
+    def test_residual_branch_alignment(self, isotherm_parameters):
+        data = pandas.DataFrame(
+            {'pressure': [0.2, 1, 0.4, 0.8], 'loading': [0.5, 2.2, 0.9, 1.5], 'branch': [0, 0, 1, 1]},
+            index=[9, 3, 9, 2],
+        )
+        for branch, mask in (('ads', [True, True, False, False]), ('des', [False, False, True, True])):
+            fitted = pygaps.ModelIsotherm(
+                isotherm_data=data, pressure_key='pressure', loading_key='loading',
+                branch=branch, model='Henry', residual_mode='relative', **isotherm_parameters,
+            )
+            p, n = data['pressure'].to_numpy()[mask], data['loading'].to_numpy()[mask]
+            expected = numpy.sum(p / n) / numpy.sum((p / n)**2)
+            assert fitted.model.params['K'] == pytest.approx(expected)
+            assert fitted.model.fit_info['n_points'] == 2
 
     def test_automatic_candidates_optimizer_bounds(self, isotherm_parameters, monkeypatch):
         reference = pgm.get_isotherm_model('FHVST', parameters={'n_m': 30, 'K': 2, 'a1v': 0})
@@ -203,7 +446,7 @@ class TestModelIsotherm:
                 pressure=pressure, loading=model.loading(pressure), model=name,
                 param_guess=model.params, **metadata,
             )
-            assert fitted.model.rmse < 1e-8
+            assert fitted.model.fit_info['rmse'] < 1e-8
             with pytest.raises(pgEx.ParameterError, match='between zero and one'):
                 pygaps.ModelIsotherm(
                     pressure=pressure * 2, loading=model.loading(pressure), model=name, **metadata,
@@ -388,7 +631,7 @@ class TestModelIsotherm:
         expected_loading = 5 * 3 * held_pressure / (1 + 3 * held_pressure)
 
         assert fitted.model.name == 'Langmuir'
-        assert numpy.isfinite(fitted.model.rmse) and fitted.model.rmse < 1e-4
+        assert numpy.isfinite(fitted.model.fit_info['rmse']) and fitted.model.fit_info['rmse'] < 1e-4
         numpy.testing.assert_allclose(fitted.loading_at(held_pressure), expected_loading, rtol=1e-4, atol=1e-10)
         numpy.testing.assert_allclose([fitted.model.params['K'], fitted.model.params['n_m']], [3, 5], rtol=1e-4)
         assert fitted.material == source.material
@@ -478,7 +721,7 @@ class TestModelIsotherm:
         options = {'max_nfev': 2000}
         fitted = pgm.model_iso(langmuir_pointisotherm, model=model_names, optimization_params=options)
         assert fitted.model.name in model_names
-        assert numpy.isfinite(fitted.model.rmse)
+        assert numpy.isfinite(fitted.model.fit_info['rmse'])
         assert options == {'max_nfev': 2000}
 
     @mpl_cleanup

@@ -84,9 +84,10 @@ def initial_henry_slope(
         param_guess = henry.initial_guess(pressure[:rows_taken], loading[:rows_taken])
         # fit model to isotherm data
         henry.fit(pressure[:rows_taken], loading[:rows_taken], param_guess)
-        adjrmsd = henry.rmse
+        model_range = henry.loading_range[1] - henry.loading_range[0]
+        adjrmsd = henry.fit_info['rmse'] / model_range
 
-        if henry.rmse > max_adjrms and rows_taken != 2:
+        if adjrmsd > max_adjrms and rows_taken != 2:
             rows_taken = rows_taken - 1
             continue
 

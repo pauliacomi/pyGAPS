@@ -76,17 +76,21 @@ def recoverable_parameters(model):
     return numpy.array([model.params[key] for key in model.param_names])
 
 
-def calculate_fit_rmse(model, pressure, loading):
-    if model.name == 'Virial':
-        residual = numpy.log(model.pressure(loading) / loading) - numpy.log(pressure / loading)
-        return numpy.sqrt(numpy.mean(residual**2))
+def calculate_rmse_residual_mode(model, pressure, loading):
     if model.calculates == 'loading':
-        residual = model.loading(pressure) - loading
-        response_range = numpy.ptp(loading)
+        observed = loading
+        predicted = model.loading(pressure)
     else:
-        residual = model.pressure(loading) - pressure
-        response_range = numpy.ptp(pressure)
-    return numpy.sqrt(numpy.mean(residual**2)) / response_range
+        observed = pressure
+        predicted = model.pressure(loading)
+    residual_mode = model.fit_info['residual_mode']
+    if residual_mode == 'log':
+        residual = numpy.log(predicted / observed)
+    elif residual_mode == 'relative':
+        residual = (predicted - observed) / observed
+    else:
+        residual = predicted - observed
+    return numpy.sqrt(numpy.mean(residual**2))
 
 
 @pytest.mark.modelling
@@ -126,7 +130,7 @@ class TestIsothermModels:
         reference, pressure, loading, held = make_fit_case(m_name)
         model, guess = make_fitting_model(reference, pressure, loading)
         model.params = dict(reference.params)
-        model.rmse = 0.123
+        model.fit_info['rmse'] = 0.123
         original_parameters = model.params
         before = model.to_dict()
 
@@ -142,7 +146,7 @@ class TestIsothermModels:
 
         model.fit(pressure, loading, guess, optimization_params={'max_nfev': 2000})
         assert model.params is original_parameters
-        assert model.rmse < FIT_RTOL
+        assert model.fit_info['rmse_residual_mode'] < FIT_RTOL
         numpy.testing.assert_allclose(
             getattr(model, model.calculates)(held), getattr(reference, reference.calculates)(held),
             rtol=FIT_RTOL, atol=FIT_ATOL,
@@ -424,21 +428,129 @@ class TestIsothermModels:
         assert len(calls) == 2
         assert 'deliberate candidate failure' in caplog.text
         numpy.testing.assert_allclose(list(model.params.values()), results[0].x)
-        saved = model.params.copy(), model.rmse
+        saved = model.params.copy(), model.fit_info.copy()
         with pytest.raises(pgEx.CalculationError, match='All automatic starts'):
             model.fit(
                 pressure, loading, guess, {'max_nfev': 1},
                 initial_guesses=[guess, alternative],
             )
-        assert (model.params, model.rmse) == saved
+        assert (model.params, model.fit_info) == saved
         results.clear()
         model.fit(
             pressure, loading, guess, {'loss': 'soft_l1'},
             initial_guesses=[guess, alternative],
+            residual_mode='relative',
         )
         assert len(results) == 2
         best = min(results, key=lambda result: result.cost)
         numpy.testing.assert_allclose(list(model.params.values()), best.x)
+        assert model.fit_info['cost'] == best.cost
+        assert model.fit_info['residual_mode'] == 'relative'
+
+    @pytest.mark.parametrize('mode', ['absolute', 'relative', 'log'])
+    def test_fit_residual_objectives(self, mode):
+        pressure = numpy.array([0.1, 0.3, 1, 3, 10])
+        loading = numpy.array([0.23, 0.54, 2.2, 5.7, 21])
+        model = models.get_isotherm_model(
+            'Henry', pressure_range=(min(pressure), max(pressure)),
+            loading_range=(min(loading), max(loading)),
+        )
+        if mode == 'log':
+            expected = numpy.exp(numpy.mean(numpy.log(loading / pressure)))
+        else:
+            scale = loading if mode == 'relative' else numpy.ones_like(loading)
+            expected = numpy.sum(pressure * loading / scale**2) / numpy.sum(pressure**2 / scale**2)
+        model.fit(pressure, loading, {'K': 1}, residual_mode=mode)
+        assert model.params['K'] == pytest.approx(expected, rel=1e-6)
+        predicted = model.loading(pressure)
+        residual = numpy.log(predicted / loading) if mode == 'log' else (predicted - loading) / scale
+        assert model.fit_info['residual_mode'] == mode
+        assert 'weighted' not in model.fit_info
+        assert 'response' not in model.fit_info
+        assert model.calculates == 'loading'
+        assert 'prediction_rmse' not in model.fit_info
+        raw_rmse = numpy.sqrt(numpy.mean((predicted - loading)**2))
+        assert model.fit_info['rmse'] == pytest.approx(raw_rmse)
+        assert model.fit_info['rmse_residual_mode'] == pytest.approx(numpy.sqrt(numpy.mean(residual**2)))
+        assert model.fit_info['cost'] == pytest.approx(numpy.sum(residual**2) / 2)
+
+    def test_fit_residual_validation_and_failure_state(self):
+        model = models.get_isotherm_model('Henry', pressure_range=(0.1, 1), loading_range=(0.2, 2))
+        model.fit([0.1, 1], [0.2, 2], {'K': 1}, residual_mode='log')
+        saved = model.params.copy(), model.fit_info.copy()
+        with pytest.raises(pgEx.ParameterError):
+            model.fit([0.1, 1], [0.2, 2], {'K': 1}, residual_mode='unknown')
+        for mode in ('relative', 'log'):
+            with pytest.raises(pgEx.ParameterError, match='positive observed'):
+                model.fit([0.1, 1], [0, 2], {'K': 1}, residual_mode=mode)
+        with pytest.raises(pgEx.CalculationError, match='positive predicted'):
+            model.fit([0.1, 1], [0.2, 2], {'K': 0}, residual_mode='log', optimization_params={'method': 'dogbox'})
+        assert (model.params, model.fit_info) == saved
+
+    def test_virial_residual_objectives(self):
+        from scipy.optimize import least_squares
+
+        loading = numpy.geomspace(0.001, 2, 32)
+        design = numpy.column_stack((numpy.ones_like(loading), loading, loading**2, loading**3))
+        coefficients = numpy.array([-numpy.log(2), 0.1, 0.01, 0.001])
+        pressure = loading * numpy.exp(design @ coefficients)
+        pressure *= 1 + 0.005 * numpy.sin(numpy.arange(len(loading)))
+        for mode in (None, 'log', 'relative', 'absolute'):
+            model = models.get_isotherm_model('Virial')
+            model.fit(pressure, loading, {'K': 2, 'A': 0.1, 'B': 0.01, 'C': 0.001}, residual_mode=mode)
+            if mode in (None, 'log'):
+                expected = numpy.linalg.lstsq(design, numpy.log(pressure / loading), rcond=None)[0]
+            else:
+                scale = pressure if mode == 'relative' else numpy.ones_like(pressure)
+                expected = least_squares(
+                    lambda c: (loading * numpy.exp(design @ c) - pressure) / scale, coefficients,
+                    xtol=1e-12, ftol=1e-12, gtol=1e-12,
+                ).x
+            actual = numpy.array([-numpy.log(model.params['K']), model.params['A'], model.params['B'], model.params['C']])
+            numpy.testing.assert_allclose(design @ actual, design @ expected, atol=1e-6)
+            assert model.fit_info['residual_mode'] == ('log' if mode is None else mode)
+            assert 'response' not in model.fit_info
+            assert model.calculates == 'pressure'
+            predicted = model.pressure(loading)
+            residual = (
+                numpy.log(predicted / pressure) if mode in (None, 'log')
+                else (predicted - pressure) / (pressure if mode == 'relative' else 1)
+            )
+            assert 'prediction_rmse' not in model.fit_info
+            assert model.fit_info['rmse_residual_mode'] == pytest.approx(numpy.sqrt(numpy.mean(residual**2)))
+            assert model.fit_info['rmse'] == pytest.approx(
+                numpy.sqrt(numpy.mean((predicted - pressure)**2)),
+            )
+            if mode == 'absolute':
+                filtered = models.get_isotherm_model('Virial')
+                filtered.fit(
+                    numpy.r_[0, pressure], numpy.r_[0, loading],
+                    {'K': 2, 'A': 0.1, 'B': 0.01, 'C': 0.001},
+                    residual_mode='absolute',
+                )
+                numpy.testing.assert_allclose(filtered.pressure(loading), model.pressure(loading))
+                assert filtered.fit_info['n_points'] == len(loading)
+
+    @pytest.mark.parametrize('name', ['FHVST', 'WVST'])
+    def test_pressure_native_residuals(self, name):
+        reference, pressure, loading, _ = make_fit_case(name)
+        pressure = pressure * (1 + 0.002 * numpy.sin(numpy.arange(len(pressure))))
+        for mode in ('absolute', 'relative', 'log'):
+            model, guess = make_fitting_model(reference, pressure, loading)
+            model.fit(pressure, loading, guess, residual_mode=mode)
+            predicted = model.pressure(loading)
+            residual = (
+                numpy.log(predicted / pressure) if mode == 'log'
+                else (predicted - pressure) / (pressure if mode == 'relative' else 1)
+            )
+            assert 'response' not in model.fit_info
+            assert model.calculates == 'pressure'
+            assert model.fit_info['cost'] == pytest.approx(numpy.sum(residual**2) / 2)
+            assert 'prediction_rmse' not in model.fit_info
+            assert model.fit_info['rmse_residual_mode'] == pytest.approx(numpy.sqrt(numpy.mean(residual**2)))
+            assert model.fit_info['rmse'] == pytest.approx(
+                numpy.sqrt(numpy.mean((predicted - pressure)**2)),
+            )
 
     @pytest.mark.parametrize("m_name", MODEL_DATA.keys())
     def test_models_loading(self, m_name):
@@ -532,8 +644,19 @@ class TestIsothermModels:
         assert numpy.isfinite(expected).all()
         numpy.testing.assert_allclose(prediction, expected, rtol=FIT_RTOL, atol=FIT_ATOL)
         assert numpy.isfinite(list(model.params.values())).all()
-        assert numpy.isfinite(model.rmse) and model.rmse >= 0
-        numpy.testing.assert_allclose(model.rmse, calculate_fit_rmse(model, pressure, loading), rtol=1e-6, atol=1e-14)
+        assert numpy.isfinite(model.fit_info['rmse']) and model.fit_info['rmse'] >= 0
+        assert numpy.isfinite(model.fit_info['rmse_residual_mode']) and model.fit_info['rmse_residual_mode'] >= 0
+        observed = loading if model.calculates == 'loading' else pressure
+        native_prediction = model.loading(pressure) if model.calculates == 'loading' else model.pressure(loading)
+        numpy.testing.assert_allclose(
+            model.fit_info['rmse'],
+            numpy.sqrt(numpy.mean((native_prediction - observed)**2)),
+            rtol=1e-6, atol=1e-14,
+        )
+        numpy.testing.assert_allclose(
+            model.fit_info['rmse_residual_mode'], calculate_rmse_residual_mode(model, pressure, loading),
+            rtol=1e-6, atol=1e-14,
+        )
         numpy.testing.assert_allclose(recoverable_parameters(model), recoverable_parameters(reference), rtol=FIT_RTOL, atol=1e-8)
 
     @pytest.mark.parametrize('m_name', MODEL_DATA)
@@ -560,9 +683,9 @@ class TestIsothermModels:
         model, guess = make_fitting_model(reference, pressure, loading)
         model.fit(pressure, loading, guess, optimization_params={'max_nfev': 2000})
 
-        expected_rmse = calculate_fit_rmse(model, pressure, loading)
+        expected_rmse = calculate_rmse_residual_mode(model, pressure, loading)
         assert numpy.isfinite(expected_rmse) and expected_rmse > 1e-5
-        numpy.testing.assert_allclose(model.rmse, expected_rmse, rtol=1e-6, atol=1e-14)
+        numpy.testing.assert_allclose(model.fit_info['rmse_residual_mode'], expected_rmse, rtol=1e-6, atol=1e-14)
 
     @pytest.mark.parametrize('m_name', ANALYTICAL_INVERSES)
     def test_models_fit_analytical_inverse(self, m_name):
@@ -643,7 +766,9 @@ class TestIsothermModels:
         model.fit(pressure, loading, guess, optimization_params=options)
         assert options == {'add_point': add_point, 'max_nfev': 2000}
         assert any('add_point' in record.message and 'deprecated and ignored' in record.message for record in caplog.records)
-        assert model.rmse == pytest.approx(calculate_fit_rmse(model, pressure, loading), abs=1e-14)
+        assert model.fit_info['rmse_residual_mode'] == pytest.approx(
+            calculate_rmse_residual_mode(model, pressure, loading), abs=1e-14,
+        )
         numpy.testing.assert_allclose(model.pressure(loading), pressure, rtol=FIT_RTOL)
 
     @pytest.mark.parametrize('scale', [1.0, 1e-3, 1e3])

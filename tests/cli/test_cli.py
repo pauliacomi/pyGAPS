@@ -168,7 +168,7 @@ class TestCLI:
         restored = pgp.isotherm_from_json(outpath)
         held_pressure = numpy.sqrt(pressure[:-1] * pressure[1:])
         assert isinstance(restored, pygaps.ModelIsotherm)
-        assert numpy.isfinite(restored.model.rmse) and restored.model.rmse < 1e-4
+        assert numpy.isfinite(restored.model.fit_info['rmse']) and restored.model.fit_info['rmse'] < 1e-4
         numpy.testing.assert_allclose(restored.loading_at(held_pressure), curve(held_pressure), rtol=1e-4, atol=1e-10)
         if model != 'guess':
             assert restored.model.name.lower() == model
