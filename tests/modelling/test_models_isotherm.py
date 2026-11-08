@@ -22,10 +22,16 @@ ANALYTICAL_INVERSES = ['Henry', 'Langmuir', 'DSLangmuir', 'BET', 'GAB', 'Freundl
 SPREADING_PRESSURE_MODELS = [name for name in MODEL_DATA if name not in ('Virial', 'FHVST', 'WVST')]
 ANALYTICAL_SPREADING_PRESSURES = [
     'Henry', 'Langmuir', 'DSLangmuir', 'TSLangmuir', 'BET', 'GAB', 'Freundlich', 'Quadratic', 'TemkinApprox',
+    'DR', 'DA', 'Toth', 'DSToth', 'ChemiPhysisorption', 'Virial', 'FHVST',
 ]
 SPREADING_PRESSURE_CASES = [
     pytest.param(name, {}, id=name) for name in SPREADING_PRESSURE_MODELS
 ] + [
+    pytest.param('Virial', {}, id='Virial'),
+    pytest.param('Virial', {'A': -0.01, 'B': 0, 'C': 0}, id='Virial-turning-branch'),
+    pytest.param('FHVST', {}, id='FHVST'),
+    pytest.param('FHVST', {'a1v': -0.9}, id='FHVST-negative-interaction'),
+    pytest.param('FHVST', {'a1v': 0}, id='FHVST-Langmuir-limit'),
     pytest.param('TemkinApprox', {'tht': -0.5}, id='TemkinApprox-attractive'),
     pytest.param('TemkinApprox', {'tht': 0.0}, id='TemkinApprox-Langmuir-limit'),
     pytest.param('TemkinApprox', {'K': 0.0}, id='TemkinApprox-zero-affinity'),
@@ -327,6 +333,8 @@ class TestIsothermModels:
         assert not models.is_model("horny")
         assert not models.is_model_guess("FHVST")
         assert not models.is_model_iast("DR")
+        for name in ('DA', 'DSToth', 'ChemiPhysisorption', 'Virial', 'FHVST'):
+            assert not models.is_model_iast(name)
 
     def test_get_model(self):
         """Test model getter function."""
@@ -585,7 +593,7 @@ class TestIsothermModels:
         for i, p in enumerate(test_values['pressure']):
             assert numpy.isclose(model.spreading_pressure(p), test_values['spreading_pressure'][i], 0.001)
 
-    @pytest.mark.parametrize('m_name', ['Virial', 'FHVST', 'WVST'])
+    @pytest.mark.parametrize('m_name', ['WVST'])
     def test_models_spreading_pressure_unsupported(self, m_name):
         model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
         with pytest.raises(NotImplementedError):
@@ -619,7 +627,9 @@ class TestIsothermModels:
 
     @pytest.mark.parametrize('m_name', ANALYTICAL_SPREADING_PRESSURES)
     def test_models_s_pressure_array_and_origin(self, m_name):
-        model = models.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
+        model = models.get_isotherm_model(
+            m_name, parameters=MODEL_DATA[m_name]['test_parameters'], **MODEL_CONTEXT.get(m_name, {}),
+        )
         pressure = numpy.concatenate(([0.0], numpy.geomspace(*FIT_DOMAINS[m_name], 12)))
         expected = numpy.array([model.spreading_pressure(float(p)) for p in pressure])
         actual = model.spreading_pressure(pressure)
@@ -627,6 +637,123 @@ class TestIsothermModels:
         assert model.spreading_pressure(0.0) == 0.0
         assert actual.shape == pressure.shape
         numpy.testing.assert_allclose(actual, expected, rtol=1e-12, atol=0)
+
+        matrix = pressure.reshape(1, -1)
+        numpy.testing.assert_allclose(model.spreading_pressure(matrix), actual.reshape(1, -1))
+        assert model.spreading_pressure(numpy.empty((2, 0))).shape == (2, 0)
+
+    @pytest.mark.parametrize('t', [1e-6, 0.001, 0.01, 0.1, 0.6, 0.99, 1, 1.01, 2, 10, 1e6])
+    @pytest.mark.parametrize('log_activity', [-700, -10, 0, 10, 700])
+    def test_toth_s_pressure_extremes(self, t, log_activity):
+        model = models.get_isotherm_model('Toth', parameters={'n_m': 5, 'K': 1, 't': t})
+
+        def log_coverage(coordinate):
+            return min(coordinate, 0) - numpy.logaddexp(0, -t * abs(coordinate)) / t
+
+        peak = log_coverage(log_activity)
+        if numpy.exp(peak) == 0:
+            expected = 0
+        else:
+            # Normalize the log-coordinate integral to retain tiny, finite values.
+            integrand = lambda s: numpy.exp(log_coverage(log_activity - s) - peak)
+            split = max(log_activity, 0)
+            integral = quad(integrand, 0, split, epsabs=1e-11, epsrel=1e-11)[0] if split else 0
+            integral += quad(integrand, split, numpy.inf, epsabs=1e-11, epsrel=1e-11)[0]
+            expected = 5 * numpy.exp(peak) * integral
+        actual = model.spreading_pressure(numpy.exp(log_activity))
+        assert numpy.isfinite(actual) and actual >= 0
+        assert actual == pytest.approx(expected, rel=1e-8, abs=1e-310)
+
+    @pytest.mark.parametrize('K, pressure', [(1e200, 1e200), (1e-200, 1e-200)])
+    def test_toth_s_pressure_affinity_product_extremes(self, K, pressure):
+        model = models.get_isotherm_model('Toth', parameters={'n_m': 5, 'K': K, 't': 2})
+        log_activity = numpy.log(K) + numpy.log(pressure)
+        expected = 5 * numpy.logaddexp(log_activity, numpy.logaddexp(0, 2 * log_activity) / 2)
+        assert model.spreading_pressure(pressure) == pytest.approx(expected, rel=1e-12, abs=0)
+
+    def test_toth_s_pressure_large_hypergeometric_parameters(self):
+        t, log_activity = 0.0032584970659588703, 1068.0858908133332
+        model = models.get_isotherm_model(
+            'Toth', parameters={'n_m': 1, 'K': numpy.exp(log_activity / 2), 't': t},
+        )
+        expected = quad(
+            lambda s: numpy.exp(log_activity - s - numpy.logaddexp(0, t * (log_activity - s)) / t),
+            0, numpy.inf, epsabs=1e-12, epsrel=1e-12,
+        )[0]
+        assert model.spreading_pressure(numpy.exp(log_activity / 2)) == pytest.approx(expected, rel=1e-10)
+
+    @pytest.mark.parametrize('overrides', [{'n_m': 0}, {'K': 0}])
+    def test_toth_s_pressure_inactive(self, overrides):
+        model = models.get_isotherm_model('Toth', parameters={'n_m': 5, 'K': 3, 't': 0.6, **overrides})
+        assert model.spreading_pressure(0) == model.spreading_pressure(1e300) == 0
+        numpy.testing.assert_array_equal(model.spreading_pressure(numpy.array([0, 1e300])), [0, 0])
+
+    @pytest.mark.parametrize('m', [1, 2, 3, 6])
+    @pytest.mark.parametrize('temperature', [100, 300, 1000])
+    def test_da_s_pressure_temperature_and_saturation(self, m, temperature):
+        model = models.get_isotherm_model(
+            'DA', parameters={'n_m': 5, 'e': 3000, 'm': m}, temperature=temperature,
+        )
+        a = 3000 / (gas_constant * temperature)
+        expected = quad(lambda u: 5 * a * numpy.exp(-u**m), 0, numpy.inf)[0]
+        assert model.spreading_pressure(1) == pytest.approx(expected, rel=1e-10)
+        if m == 2:
+            dr = models.get_isotherm_model('DR', parameters={'n_m': 5, 'e': 3000}, temperature=temperature)
+            pressure = numpy.array([0, 1e-300, 0.001, 0.5, 1])
+            numpy.testing.assert_allclose(model.spreading_pressure(pressure), dr.spreading_pressure(pressure))
+
+    @pytest.mark.parametrize('temperature', [100, 300, 1000])
+    def test_chemi_s_pressure_site_sum(self, temperature):
+        parameters = {'n_m1': 5, 'K1': 3, 't1': 0.6, 'n_m2': 2, 'K2': 4, 'Ea': 1000}
+        model = models.get_isotherm_model('ChemiPhysisorption', parameters=parameters, temperature=temperature)
+        toth = models.get_isotherm_model('Toth', parameters={'n_m': 5, 'K': 3, 't': 0.6})
+        langmuir = models.get_isotherm_model('Langmuir', parameters={'n_m': 2, 'K': 4})
+        pressure = numpy.array([0, 0.001, 1, 100])
+        expected = toth.spreading_pressure(pressure) + numpy.exp(-1000 / model.rt) * langmuir.spreading_pressure(pressure)
+        numpy.testing.assert_allclose(model.spreading_pressure(pressure), expected, rtol=1e-12)
+
+    @pytest.mark.parametrize('a', [-0.9, 0, 1, 10])
+    def test_fhvst_s_pressure_rounded_saturation(self, a):
+        model = models.get_isotherm_model('FHVST', parameters={'n_m': 1, 'K': 3, 'a1v': a})
+        pressure = 1e300
+        assert model.loading(pressure) == 1
+        expected = numpy.log(pressure) + numpy.log(3) + numpy.log1p(a) - a
+        assert model.spreading_pressure(pressure) == pytest.approx(expected, rel=1e-12)
+        step = 1e-4
+        derivative = (
+            model.spreading_pressure(pressure * numpy.exp(step))
+            - model.spreading_pressure(pressure * numpy.exp(-step))
+        ) / (2 * step)
+        assert derivative == pytest.approx(1, rel=1e-8)
+
+    @pytest.mark.parametrize('m_name', ['Virial', 'FHVST'])
+    def test_loading_native_s_pressure_invalid(self, m_name, caplog):
+        model = models.get_isotherm_model(m_name, parameters=MODEL_DATA[m_name]['test_parameters'])
+        with caplog.at_level(logging.WARNING, logger='pygaps'):
+            actual = model.spreading_pressure(numpy.array([0, 0.1, -1, numpy.inf, numpy.nan]))
+        assert actual[0] == 0 and numpy.isfinite(actual[1])
+        assert numpy.isnan(actual[2:]).all()
+        assert caplog.records
+
+    def test_fhvst_s_pressure_small_interaction_cancellation(self):
+        a = 1e100
+        model = models.get_isotherm_model('FHVST', parameters={'n_m': 1, 'K': 1, 'a1v': a})
+        pressure = 0.1
+        cov = model.loading(pressure)
+        expected = cov * quad(
+            lambda u: 1 / (1 - cov * u) + a * a * cov * u / (1 + a * cov * u)**2,
+            0, 1, epsabs=1e-12, epsrel=1e-12,
+        )[0]
+        assert model.spreading_pressure(pressure) == pytest.approx(expected, rel=1e-12, abs=0)
+
+    def test_virial_s_pressure_turning_point(self, caplog):
+        model = models.get_isotherm_model('Virial', parameters={'K': 1, 'A': -1, 'B': 0, 'C': 0})
+        maximum_pressure = 1 / numpy.e
+        with caplog.at_level(logging.WARNING, logger='pygaps'):
+            result = model.spreading_pressure(numpy.array([maximum_pressure, maximum_pressure * 1.01]))
+        assert result[0] == pytest.approx(0.5, rel=1e-12)
+        assert numpy.isnan(result[1])
+        assert caplog.records
 
     @pytest.mark.parametrize("m_name", [key for key in MODEL_DATA])
     def test_models_fit_function(self, m_name):

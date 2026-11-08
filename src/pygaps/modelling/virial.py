@@ -158,20 +158,28 @@ class Virial(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        An analytic expression in terms of loading exists, but spreading
-        pressure is not implemented for this model.
+        The analytic integral is evaluated on the same increasing branch
+        connected to zero loading as :meth:`loading`:
+
+        .. math::
+
+            \pi(p) = n + \frac{A n^2}{2} + \frac{2B n^3}{3}
+                     + \frac{3C n^4}{4},\qquad n = n(p).
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
-        Raises
-        ------
-        NotImplementedError
-            Spreading pressure is not implemented.
+        Returns
+        -------
+        float or ndarray
+            Spreading pressure, preserving shape and the loading inverse's
+            element-wise NaN policy for invalid or unavailable pressures.
         """
-        raise NotImplementedError
+        n = self.loading(pressure)
+        A, B, C = (self.params[key] for key in ('A', 'B', 'C'))
+        return n * (1 + n * (A / 2 + n * (2 * B / 3 + n * 3 * C / 4)))
 
     def initial_guess(self, pressure, loading):
         """

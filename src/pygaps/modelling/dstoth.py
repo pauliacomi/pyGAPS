@@ -1,10 +1,10 @@
 """Double Site Toth isotherm model."""
 
 import numpy
-from scipy import integrate
 
 from pygaps.modelling._model_math import _multisite_pressure
 from pygaps.modelling._model_math import _site_loading
+from pygaps.modelling._model_math import _site_spreading_pressure
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -125,21 +125,26 @@ class DSToth(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        This implementation evaluates the integral numerically by quadrature.
-        An analytic expression is the sum of the two Toth site integrals,
-        using the Gauss hypergeometric function, but is not used here.
+        The analytic expression is the sum of the two Toth site integrals,
+        evaluated with transformed hypergeometric functions and vacancy
+        expansions near saturation.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        return sum(
+            _site_spreading_pressure(
+                pressure, self.params[f'n_m{i}'], self.params[f'K{i}'], self.params[f't{i}'],
+            )
+            for i in (1, 2)
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.

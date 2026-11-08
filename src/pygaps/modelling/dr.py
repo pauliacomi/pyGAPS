@@ -1,7 +1,7 @@
 """Dubinin-Radushkevitch isotherm model."""
 
 import numpy
-from scipy import integrate
+from scipy import special
 
 from pygaps.modelling.base_model import IsothermBaseModel
 
@@ -126,9 +126,13 @@ class DR(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        This implementation evaluates the integral numerically by quadrature.
-        An analytic expression using the complementary error function exists
-        but is not used here.
+        The analytic expression uses the complementary error function:
+
+        .. math::
+
+            \pi(x) = \frac{n_m a\sqrt{\pi}}{2}
+                     \operatorname{erfc}\left(\frac{-\ln x}{a}\right),
+            \qquad a = \frac{\varepsilon}{RT},\quad x = p/p_0.
 
         Parameters
         ----------
@@ -145,12 +149,11 @@ class DR(IsothermBaseModel):
         Callers must supply physical pressures. ModelIsotherm validates inputs.
         Zero pressure returns zero spreading pressure.
         """
-        pressure = numpy.asarray(pressure)
-        result = numpy.array([
-            integrate.quad(lambda x: self.loading(x) / x, 0, value)[0] if value != 0 else 0.0
-            for value in pressure.flat
-        ]).reshape(pressure.shape)
-        return result.item() if result.ndim == 0 else result
+        a = self.params['e'] / self.rt
+        with numpy.errstate(divide='ignore'):
+            return self.params['n_m'] * a * numpy.sqrt(numpy.pi) / 2 * special.erfc(
+                -numpy.log(pressure) / a,
+            )
 
     def initial_guess(self, pressure, loading):
         """

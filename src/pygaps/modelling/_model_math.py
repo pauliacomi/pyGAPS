@@ -4,6 +4,7 @@ import math
 
 import numpy
 from numpy.typing import ArrayLike
+from scipy import special
 
 from pygaps import logger
 from pygaps.utilities.exceptions import CalculationError
@@ -224,6 +225,74 @@ def _site_loading(pressure, capacity, affinity, exponent):
     with numpy.errstate(divide='ignore'):
         log_coverage = _log_site_coverage(numpy.log(pressure), numpy.log(affinity), exponent)
     return capacity * numpy.exp(log_coverage)
+
+
+def _site_spreading_pressure(pressure, capacity, affinity, exponent):
+    """Evaluate a Toth site integral using hypergeometric and vacancy expansions."""
+    pressure = numpy.asarray(pressure, dtype=float)
+    if capacity == 0 or affinity == 0:
+        result = numpy.zeros_like(pressure)
+        return result.item() if result.ndim == 0 else result
+    with numpy.errstate(divide='ignore', over='ignore'):
+        log_activity = numpy.log(affinity) + numpy.log(pressure)
+        if exponent == 1:
+            return capacity * numpy.logaddexp(0.0, log_activity)
+        scaled = exponent * log_activity
+    a = 1 / exponent
+    vacancy = numpy.exp(-numpy.logaddexp(0.0, scaled))
+    near_saturation = (vacancy <= 0.1) & (a * vacancy <= 0.1)
+    result = numpy.empty_like(pressure)
+    ordinary = ~near_saturation
+    z = -numpy.expm1(-numpy.logaddexp(0.0, scaled[ordinary]))
+    with numpy.errstate(over='ignore'):
+        log_coverage = _log_site_coverage(log_activity[ordinary], 0.0, exponent)
+    hypergeometric = numpy.empty_like(z)
+    use_series = (a > 10) & (z > 0.5)
+    hypergeometric[~use_series] = special.hyp2f1(a, 1, a + 1, z[~use_series])
+    if numpy.any(use_series):
+        # SciPy's continuation can fail for large a. This positive-term
+        # 2F1(a,1;a+1;z) series has no cancellation.
+        series_z = z[use_series]
+        term = numpy.ones_like(series_z)
+        total = term.copy()
+        for k in range(1, 100000):
+            term *= series_z * (a + k - 1) / (a + k)
+            total += term
+            if numpy.all(term <= numpy.finfo(float).eps * total * (1 - series_z)):
+                break
+        else:
+            raise CalculationError("Toth spreading-pressure hypergeometric series did not converge.")
+        hypergeometric[use_series] = total
+    result[ordinary] = numpy.exp(log_coverage) * hypergeometric
+
+    if numpy.any(near_saturation):
+        # B_z(a, 0) = -ln(1-z) - gamma - psi(a)
+        #             - sum_k (1-a)_k (1-z)^k / (k! k).
+        # Keeping log vacancy separately avoids rounding z to one at saturation.
+        w = vacancy[near_saturation]
+        term = (1 - a) * w
+        correction = term.copy()
+        for k in range(2, 64):
+            term *= (k - a) * w / k
+            addition = term / k
+            correction += addition
+            if numpy.all(numpy.abs(addition) <= numpy.finfo(float).eps):
+                break
+        else:
+            raise CalculationError("Toth spreading-pressure vacancy expansion did not converge.")
+        constant = (
+            1 - a * (numpy.euler_gamma + special.digamma(1 + a))
+            if a < 1 else -a * (numpy.euler_gamma + special.digamma(a))
+        )
+        result[near_saturation] = (
+            numpy.maximum(log_activity[near_saturation], 0.0)
+            + a * numpy.logaddexp(0.0, -numpy.abs(scaled[near_saturation]))
+            + constant - a * correction
+        )
+    if numpy.any(~numpy.isfinite(result)) or numpy.any(result < 0):
+        raise CalculationError("Toth spreading-pressure evaluation produced an invalid result.")
+    result *= capacity
+    return result.item() if result.ndim == 0 else result
 
 
 def _multisite_pressure(model, loading, sites):

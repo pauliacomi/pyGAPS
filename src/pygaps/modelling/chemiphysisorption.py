@@ -1,10 +1,10 @@
 """ChemiPhysisorption (CP) isotherm model."""
 
 import numpy
-from scipy import integrate
 
 from pygaps.modelling._model_math import _multisite_pressure
 from pygaps.modelling._model_math import _site_loading
+from pygaps.modelling._model_math import _site_spreading_pressure
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -140,21 +140,25 @@ class ChemiPhysisorption(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        This implementation evaluates the integral numerically by quadrature.
-        An analytic expression combines a hypergeometric Toth site integral
-        with a logarithmic Langmuir site integral, but is not used here.
+        The analytic expression combines a hypergeometric Toth site integral
+        with an Arrhenius-weighted logarithmic Langmuir site integral.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        gamma = numpy.exp(-self.params['Ea'] / self.rt)
+        return _site_spreading_pressure(
+            pressure, self.params['n_m1'], self.params['K1'], self.params['t1'],
+        ) + _site_spreading_pressure(
+            pressure, gamma * self.params['n_m2'], self.params['K2'], 1.0,
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.

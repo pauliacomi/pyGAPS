@@ -1,7 +1,7 @@
 """Dubinin-Astakov isotherm model."""
 
 import numpy
-from scipy import integrate
+from scipy import special
 
 from pygaps.modelling.base_model import IsothermBaseModel
 
@@ -132,9 +132,13 @@ class DA(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        This implementation evaluates the integral numerically by quadrature.
-        An analytic expression using the upper incomplete gamma function exists
-        but is not used here.
+        The analytic expression uses the upper incomplete gamma function:
+
+        .. math::
+
+            \pi(x) = \frac{n_m a}{m}
+                     \Gamma\left(\frac{1}{m},(-\ln x/a)^m\right),
+            \qquad a = \frac{\varepsilon}{RT},\quad x = p/p_0.
 
         Parameters
         ----------
@@ -151,12 +155,13 @@ class DA(IsothermBaseModel):
         Callers must supply physical pressures. ModelIsotherm validates inputs.
         Zero pressure returns zero spreading pressure.
         """
-        pressure = numpy.asarray(pressure)
-        result = numpy.array([
-            integrate.quad(lambda x: self.loading(x) / x, 0, value)[0] if value != 0 else 0.0
-            for value in pressure.flat
-        ]).reshape(pressure.shape)
-        return result.item() if result.ndim == 0 else result
+        a = self.params['e'] / self.rt
+        m = self.params['m']
+        with numpy.errstate(divide='ignore'):
+            argument = (-numpy.log(pressure) / a)**m
+        return self.params['n_m'] * a * special.gamma(1 / m) / m * special.gammaincc(
+            1 / m, argument,
+        )
 
     def initial_guess(self, pressure, loading):
         """

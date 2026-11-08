@@ -119,10 +119,17 @@ class TestIAST:
 
         assert numpy.isclose(adsorbed_fractions[0], loadings[0], 0.001)
 
-    @pytest.mark.parametrize('tht', [-0.5, 0.0, 0.8])
-    def test_iast_temkin_spreading_pressure(self, tht, isotherm_parameters):
+    @pytest.mark.parametrize('name, parameters', [
+        ('TemkinApprox', {'tht': -0.5}),
+        ('TemkinApprox', {'tht': 0.0}),
+        ('TemkinApprox', {'tht': 0.8}),
+        ('Toth', {'t': 0.6}),
+        ('Toth', {'t': 1.0}),
+        ('Toth', {'t': 2.0}),
+    ])
+    def test_iast_model_spreading_pressure(self, name, parameters, isotherm_parameters):
         pure_models = [
-            models.get_isotherm_model('TemkinApprox', parameters={'n_m': 5.0, 'K': 3.0, 'tht': tht}),
+            models.get_isotherm_model(name, parameters={'n_m': 5.0, 'K': 3.0, **parameters}),
             models.get_isotherm_model('Langmuir', parameters={'n_m': 5.0, 'K': 1.0}),
         ]
         isotherms = [pygaps.ModelIsotherm(model=model, **isotherm_parameters) for model in pure_models]

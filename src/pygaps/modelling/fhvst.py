@@ -155,20 +155,48 @@ class FHVST(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        An analytic expression in terms of coverage exists, but spreading
-        pressure is not implemented for this model.
+        The analytic expression uses :math:`\theta = n(p)/n_m`, obtained
+        from the existing numerical loading inverse:
+
+        .. math::
+
+            \pi(p) = n_m\left[-\ln(1-\theta) + \ln(1+\alpha_{1v}\theta)
+                     - \frac{\alpha_{1v}\theta}{1+\alpha_{1v}\theta}\right].
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
-        Raises
-        ------
-        NotImplementedError
-            Spreading pressure is not implemented.
+        Returns
+        -------
+        float or ndarray
+            Spreading pressure, preserving shape and the loading inverse's
+            element-wise NaN policy. The pressure equation recovers log vacancy
+            near saturation, even when loading rounds to capacity.
         """
-        raise NotImplementedError
+        nm, K, a = (self.params[key] for key in ('n_m', 'K', 'a1v'))
+        pressure = numpy.asarray(pressure, dtype=float)
+        loading = self.loading(pressure)
+        if nm == 0:
+            return loading
+        cov = numpy.asarray(loading) / nm
+        log_vacancy = numpy.full_like(cov, numpy.nan)
+        low = cov <= 0.5
+        log_vacancy[low] = -numpy.log1p(-cov[low])
+        high = numpy.isfinite(cov) & ~low
+        log_vacancy[high] = (
+            numpy.log(pressure[high]) + numpy.log(K) - numpy.log(nm)
+            - numpy.log(cov[high]) - a * a * cov[high] / (1 + a * cov[high])
+        )
+        interaction = a * cov
+        correction = numpy.asarray(numpy.log1p(interaction) - interaction / (1 + interaction))
+        small = numpy.abs(interaction) < 1e-4
+        x = interaction[small]
+        # The two interaction terms cancel to first order.
+        correction[small] = x * x * (0.5 + x * (-2 / 3 + x * (3 / 4 - 4 * x / 5)))
+        result = nm * (log_vacancy + correction)
+        return result.item() if result.ndim == 0 else result
 
     def _log_pressure(self, logit):
         """Evaluate log-pressure without exponentiating the activity term.

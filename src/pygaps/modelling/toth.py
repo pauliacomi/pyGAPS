@@ -1,9 +1,9 @@
 """Toth isotherm model."""
 
 import numpy
-from scipy import integrate
 
 from pygaps.modelling._model_math import _site_loading
+from pygaps.modelling._model_math import _site_spreading_pressure
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -103,21 +103,33 @@ class Toth(IsothermBaseModel):
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        This implementation evaluates the integral numerically by quadrature.
-        An analytic expression using the Gauss hypergeometric function exists
-        but is not used here.
+        The analytic Toth integral is
+
+        .. math::
+
+            \pi(p) = n_m Kp\,{}_2F_1(1/t,1/t;1+1/t;-(Kp)^t).
+
+        A transformed hypergeometric function and a vacancy expansion near
+        saturation avoid large powers and loss of precision.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Raises
+        ------
+        CalculationError
+            If the special-function evaluation fails.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        return _site_spreading_pressure(
+            pressure, self.params['n_m'], self.params['K'], self.params['t'],
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.
