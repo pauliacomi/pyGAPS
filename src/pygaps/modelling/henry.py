@@ -43,6 +43,8 @@ class Henry(IsothermBaseModel):
     name = 'Henry'
     formula = r"n(p) = K_H p"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 0
     param_names = "K"
     param_default_bounds = ((0.0, numpy.inf),)
 

@@ -49,6 +49,7 @@ class ChemiPhysisorption(IsothermBaseModel):
         r"\left[n_{m_2}\frac{K_2 p}{1+K_2 p}\right] \exp\left(\frac{-E_a}{RT}\right)"
     )
     calculates = 'loading'
+    supports_iast = True
     param_names = (
         "n_m1",
         "K1",

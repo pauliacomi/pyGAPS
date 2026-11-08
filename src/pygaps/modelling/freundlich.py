@@ -49,6 +49,7 @@ class Freundlich(IsothermBaseModel):
     name = 'Freundlich'
     formula = r"n(p) = K p^{ 1/m }"
     calculates = 'loading'
+    guess_priority = 4
     param_names = ("K", "m")
     param_default_bounds = (
         (0, numpy.inf),

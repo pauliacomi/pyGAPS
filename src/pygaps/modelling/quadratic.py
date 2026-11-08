@@ -43,6 +43,8 @@ class Quadratic(IsothermBaseModel):
     name = 'Quadratic'
     formula = r"n(p) = n_m \frac{p (K_a + 2 K_b p)}{1 + K_a p + K_b p^2}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 5
     param_names = ("n_m", "Ka", "Kb")
     param_default_bounds = (
         (0.0, numpy.inf),

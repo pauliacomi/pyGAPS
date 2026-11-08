@@ -333,8 +333,54 @@ class TestIsothermModels:
         assert not models.is_model("horny")
         assert not models.is_model_guess("FHVST")
         assert not models.is_model_iast("DR")
-        for name in ('DA', 'DSToth', 'ChemiPhysisorption', 'Virial', 'FHVST'):
+        for name in ('DA', 'GAB', 'Freundlich', 'Virial', 'FHVST', 'WVST'):
             assert not models.is_model_iast(name)
+        assert models.is_model_iast('DSToth')
+        assert models.is_model_iast('chemiphysisorption')
+        assert not models.is_model_iast('unknown')
+        assert not models.is_model_guess('unknown')
+
+    def test_model_eligibility_declarations(self):
+        expected_guess = [
+            'Henry', 'Langmuir', 'DSLangmuir', 'DR', 'Freundlich', 'Quadratic',
+            'BET', 'TemkinApprox', 'Toth', 'JensenSeaton',
+        ]
+        expected_iast = {
+            'Henry', 'Langmuir', 'DSLangmuir', 'TSLangmuir', 'Quadratic', 'BET',
+            'TemkinApprox', 'Toth', 'JensenSeaton', 'DSToth', 'ChemiPhysisorption',
+        }
+        assert models._GUESS_MODELS == expected_guess
+        assert set(models._IAST_MODELS) == expected_iast
+        priorities = []
+        for name in models._MODELS:
+            model = models.get_isotherm_model(name)
+            assert models.is_model_iast(name.swapcase()) == model.supports_iast
+            assert models.is_model_guess(name.swapcase()) == (model.guess_priority is not None)
+            if model.guess_priority is not None:
+                priorities.append(model.guess_priority)
+        assert len(priorities) == len(set(priorities))
+        assert not models.IsothermBaseModel.supports_iast
+        assert models.IsothermBaseModel.guess_priority is None
+
+    @pytest.mark.parametrize('name', models._IAST_MODELS)
+    def test_iast_model_integral_contract(self, name):
+        model = models.get_isotherm_model(
+            name, parameters=MODEL_DATA[name]['test_parameters'], **MODEL_CONTEXT.get(name, {}),
+        )
+        assert model.spreading_pressure(0.0) == 0
+        pressure = numpy.geomspace(*FIT_DOMAINS[name], 8)
+        step = 1e-5
+        for p in pressure:
+            integral = model.spreading_pressure(float(p))
+            assert numpy.isfinite(integral) and integral > 0
+            derivative = (
+                model.spreading_pressure(float(p * numpy.exp(step)))
+                - model.spreading_pressure(float(p * numpy.exp(-step)))
+            ) / (2 * step)
+            assert derivative == pytest.approx(model.loading(p), rel=1e-7, abs=1e-12)
+        ratio = model.loading(numpy.array([1e-12, 2e-12])) / numpy.array([1e-12, 2e-12])
+        assert numpy.isfinite(ratio).all() and (ratio > 0).all()
+        assert ratio[0] == pytest.approx(ratio[1], rel=1e-6)
 
     def test_get_model(self):
         """Test model getter function."""

@@ -18,7 +18,8 @@ from pygaps.utilities.exceptions import ParameterError
 
 
 class IsothermBaseModel(abc.ABC):
-    """Base class for all isotherm models."""
+    """Base class for all isotherm models.
+    """
 
     #
     # Class specific
@@ -30,6 +31,8 @@ class IsothermBaseModel(abc.ABC):
     requires_temperature = False
     requires_relative_pressure = False
     singularity_pressure_parameter = None
+    supports_iast: bool = False
+    guess_priority: int | None = None
 
     #
     # Instance specific

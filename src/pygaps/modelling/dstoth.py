@@ -53,6 +53,7 @@ class DSToth(IsothermBaseModel):
     name = 'DSToth'
     formula = r"n(p) = n_{m_1}\frac{K_1 p}{\sqrt[t_1]{1+(K_1 p)^{t_1}}} + n_{m_2}\frac{K_2 p}{\sqrt[t_2]{1+(K_2 p)^{t_2}}}"
     calculates = 'loading'
+    supports_iast = True
     param_names = ("n_m1", "K1", "t1", "n_m2", "K2", "t2")
     param_default_bounds = (
         (0.0, numpy.inf),

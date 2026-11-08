@@ -390,7 +390,11 @@ The parameters to be specified are the following:
   parameters (``loading(pressure)`` and ``pressure(loading)``). These can be
   calculated analytically or numerically.
 - A function which returns the spreading pressure, if the model is to be used
-  for IAST calculations (``spreading_pressure(pressure)``).
+  for IAST calculations (``spreading_pressure(pressure)``), and
+  ``supports_iast=True`` after assessing its scientific suitability.
+- Optional ``guess_priority``: a nonnegative integer selecting and ordering
+  the model in the curated automatic-fit subset; ``None`` (default)
+  excludes it.
 
 Once written, add the model to the list of usable models in
 ``pygaps/modelling/__init__.py``.

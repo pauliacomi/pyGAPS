@@ -79,6 +79,8 @@ class Langmuir(IsothermBaseModel):
     name = 'Langmuir'
     formula = r"n(p) = n_m\frac{K p}{1 + K p}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 1
     param_names = ("K", "n_m")
     param_default_bounds = (
         (0.0, numpy.inf),

@@ -50,6 +50,8 @@ class JensenSeaton(IsothermBaseModel):
     name = 'JensenSeaton'
     formula = r"n(p) = K p [1 + (\frac{K p}{n_m (1 + k p)})^t]^{-1/t}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 9
     param_names = ("K", "n_m", "k", "t")
     param_default_bounds = (
         (0.0, numpy.inf),

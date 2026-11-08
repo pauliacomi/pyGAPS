@@ -107,6 +107,8 @@ class BET(IsothermBaseModel):
     name = 'BET'
     formula = r"n(p) = n_m \frac{C p}{(1 - N p)(1 - N p + C p)}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 6
     singularity_pressure_parameter = 'N'
     param_names = ("n_m", "C", "N")
     param_default_bounds = (

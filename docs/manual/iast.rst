@@ -34,7 +34,7 @@ isotherms can be either:
 
 - A :class:`~pygaps.core.modelisotherm.ModelIsotherm`, where the model will be
   used for the calculation of spreading pressure. Some models cannot be used for
-  IAST calculations.
+  IAST calculations as unphysical - check the model documentation for details.
 - A :class:`~pygaps.core.pointisotherm.PointIsotherm`, where the spreading
   pressure calculation will use interpolated data.
 

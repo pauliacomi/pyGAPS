@@ -126,13 +126,17 @@ class TestIAST:
         ('Toth', {'t': 0.6}),
         ('Toth', {'t': 1.0}),
         ('Toth', {'t': 2.0}),
+        ('DSToth', {'n_m1': 5, 'K1': 3, 't1': 0.6, 'n_m2': 2, 'K2': 1, 't2': 2}),
+        ('ChemiPhysisorption', {'n_m1': 5, 'K1': 3, 't1': 0.6, 'n_m2': 2, 'K2': 1, 'Ea': 1000}),
     ])
     def test_iast_model_spreading_pressure(self, name, parameters, isotherm_parameters):
+        parameters = parameters if name in ('DSToth', 'ChemiPhysisorption') else {'n_m': 5.0, 'K': 3.0, **parameters}
         pure_models = [
-            models.get_isotherm_model(name, parameters={'n_m': 5.0, 'K': 3.0, **parameters}),
+            models.get_isotherm_model(name, parameters=parameters),
             models.get_isotherm_model('Langmuir', parameters={'n_m': 5.0, 'K': 1.0}),
         ]
         isotherms = [pygaps.ModelIsotherm(model=model, **isotherm_parameters) for model in pure_models]
+        pure_models = [isotherm.model for isotherm in isotherms]
 
         def spreading_pressure_difference(fraction):
             return (
@@ -148,6 +152,10 @@ class TestIAST:
         actual = pgi.iast_point_fraction(isotherms, [0.5, 0.5], 1, warningoff=True)
 
         numpy.testing.assert_allclose(actual, fractions * total_loading, rtol=1e-8)
+
+        gas_fractions, reverse_loadings = pgi.reverse_iast(isotherms, fractions, 1, warningoff=True)
+        numpy.testing.assert_allclose(gas_fractions, [0.5, 0.5], rtol=1e-8)
+        numpy.testing.assert_allclose(reverse_loadings, fractions * total_loading, rtol=1e-8)
 
     @pytest.mark.parametrize('guess', [None, [0.5, 0.5]])
     def test_iast_desorption_branch(self, henry_branch_isotherms, guess):

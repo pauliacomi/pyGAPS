@@ -35,6 +35,8 @@ class Toth(IsothermBaseModel):
     name = 'Toth'
     formula = r"n(p) = n_m \frac{K p}{\sqrt[t]{1 + (K p)^t}}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 8
     param_names = ("n_m", "K", "t")
     param_default_bounds = (
         (0, numpy.inf),

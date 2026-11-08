@@ -49,6 +49,7 @@ class DR(IsothermBaseModel):
     name = 'DR'
     formula = r"n(p) = n_m \exp [-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{2}]"
     calculates = 'loading'
+    guess_priority = 3
     param_names = ("n_m", "e")
     param_default_bounds = (
         (0, numpy.inf),
