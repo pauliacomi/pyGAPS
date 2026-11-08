@@ -43,19 +43,20 @@ class WVST(IsothermBaseModel):
 
     .. math::
 
-        p = \frac{n_{ads}}{K_H} \frac{\theta}{1-\theta} f(\theta)
+        p = \frac{n_m}{K_H} \frac{\theta}{1-\theta} f(\theta)
 
     The general VST equation requires an expression for the activity coefficients.
     The Wilson equation can be used, which expresses the activity coefficient in terms
     of the mole fractions of the two species (adsorbate and vacancy) and two constants
-    :math:`\Lambda_{1v}` and :math:`\Lambda_{1v}`. The equation becomes:
+    :math:`\Lambda_{1v}` and :math:`\Lambda_{v1}`. With :math:`\theta = n/n_m`
+    and :math:`K_H` stored as the parameter ``K``, the equation becomes:
 
     .. math::
 
-        p = \bigg( \frac{n_{ads}}{K_H} \frac{\theta}{1-\theta} \bigg)
+        p = \bigg( \frac{n_m}{K_H} \frac{\theta}{1-\theta} \bigg)
             \bigg( \Lambda_{1v} \frac{1-(1-\Lambda_{v1})\theta}{\Lambda_{1v}+(1-\Lambda_{1v})\theta} \bigg)
             \exp{\bigg( -\frac{\Lambda_{v1}(1-\Lambda_{v1})\theta}{1-(1-\Lambda_{v1})\theta}
-            -\frac{(1 - \Lambda_{1v})\theta}{\Lambda_{1v} + (1-\Lambda_{1v}\theta)} \bigg)}
+            -\frac{(1 - \Lambda_{1v})\theta}{\Lambda_{1v} + (1-\Lambda_{1v})\theta} \bigg)}
 
     References
     ----------
@@ -152,10 +153,9 @@ class WVST(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the W-VST model cannot be solved analytically
-        and must be calculated numerically. This calculation is not implemented.
+        Spreading pressure is not implemented for this model.
 
         Parameters
         ----------
@@ -165,7 +165,7 @@ class WVST(IsothermBaseModel):
         Raises
         ------
         NotImplementedError
-            Numerical spreading-pressure integration is not implemented.
+            Spreading pressure is not implemented.
         """
         raise NotImplementedError
 

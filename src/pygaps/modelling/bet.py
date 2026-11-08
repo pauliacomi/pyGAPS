@@ -23,18 +23,18 @@ class BET(IsothermBaseModel):
     that incremental layers are formed. The conditions imagined by
     the BET model are:
 
-    * The adsorption sites are equivalent, and therefore the surface is heterogeneous
+    * The adsorption sites are equivalent, and therefore the surface is homogeneous
     * There are no lateral interactions between adsorbed molecules
     * The adsorption occurs in layers, with adsorbed molecules acting as
       adsorption sites for new molecules
     * The adsorption energy of a molecule on the second and higher layers equals
-      the condensation energy of the adsorbent :math:`E_L`.
+      the condensation energy of the adsorbate :math:`E_L`.
 
     A particular surface percentage :math:`\theta_x` is occupied with x layers.
     For each layer at equilibrium, the adsorption and desorption rates must be
     equal. We can then apply the Langmuir theory for each layer. It is assumed
     that the adsorption energy of a molecule on the second and higher layers is
-    just the condensation energy of the adsorbent :math:`E_{i>1} = E_L`.
+    just the condensation energy of the adsorbate :math:`E_{i>1} = E_L`.
 
     .. math::
 
@@ -52,9 +52,9 @@ class BET(IsothermBaseModel):
 
     .. math::
 
-        \theta_1 &= y \theta_0 \quad where \quad y = \frac{k_{a_1}}{k_{d_1}} p \exp{(-\frac{E_1}{R_gT})}
+        \theta_1 &= y \theta_0 \quad where \quad y = \frac{k_{a_1}}{k_{d_1}} p \exp{(\frac{E_1}{R_gT})}
 
-        \theta_2 &= x \theta_1 \quad where \quad x = \frac{p}{g} \exp{(-\frac{E_L}{R_gT})}
+        \theta_2 &= x \theta_1 \quad where \quad x = \frac{p}{g} \exp{(\frac{E_L}{R_gT})}
 
         \theta_3 &= x \theta_2 = x^2 \theta_1
 
@@ -62,37 +62,37 @@ class BET(IsothermBaseModel):
 
         \theta_i &= x^{i-1} \theta_1 = y x^{i-1} \theta_0
 
-    A constant C may be defined such that
+    A dimensionless layer-energy constant :math:`c` may be defined such that
 
     .. math::
 
-        C = \frac{y}{x} = \frac{k_{a_1}}{k_{d_1}} g \exp{(\frac{E_1 - E_L}{R_gT})}
+        c = \frac{y}{x} = \frac{k_{a_1}}{k_{d_1}} g \exp{(\frac{E_1 - E_L}{R_gT})}
 
-        \theta_i = C x^i \theta_0
+        \theta_i = c x^i \theta_0
 
     For all the layers, the equations can be summed:
 
     .. math::
 
-        \frac{n}{n_m} = \sum_{i=1}^{\infty} i \theta^i = C \sum_{i=1}^{\infty} i x^i \theta_0
+        \frac{n}{n_m} = \sum_{i=1}^{\infty} i \theta_i = c \theta_0 \sum_{i=1}^{\infty} i x^i
 
     Since
 
     .. math::
 
-        \theta_0 = 1 - \sum_{1}^{\infty} \theta_i
+        \theta_0 = 1 - \sum_{i=1}^{\infty} \theta_i
 
         \sum_{i=1}^{\infty} i x^i = \frac{x}{(1-x)^2}
 
-    Then we obtain the BET equation
+    With :math:`x = Np` and :math:`C = cN`, we obtain the implemented equation:
 
     .. math::
 
-        n(p) = \frac{n}{n_m} = n_m\frac{C p}{(1-N p)(1-N p+ C p)}
+        n(p) = n_m\frac{C p}{(1-N p)(1-N p+ C p)}
 
-    The BET constant C is exponentially proportional to the
-    difference between the surface adsorption energy and the
-    intermolecular attraction, and can be seen to influence the knee
+    The dimensionless BET constant :math:`c = C/N` (for :math:`N > 0`) is
+    exponentially proportional to the difference between the surface adsorption
+    energy and the intermolecular attraction, and can be seen to influence the knee
     a BET-type isotherm has at low pressure, before statistical
     monolayer formation.
 

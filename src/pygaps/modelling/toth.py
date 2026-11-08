@@ -17,13 +17,17 @@ class Toth(IsothermBaseModel):
 
     Notes
     -----
-    The Toth model is an empirical modification to the Langmuir equation.
+    The Toth model [#]_ is an empirical modification to the Langmuir equation.
     The parameter :math:`t` is a measure of the system heterogeneity.
 
     Thanks to this additional parameter, the Toth equation can accurately describe a
-    large number of adsorbent/adsorbate systems and is such as
+    large number of adsorbent/adsorbate systems, such as
     hydrocarbons, carbon oxides, hydrogen sulphide and alcohols on
     activated carbons and zeolites.
+
+    References
+    ----------
+    .. [#] J. Toth, Acta Chimica Academiae Scientiarum Hungaricae 69, 311 (1971).
 
     """
 
@@ -67,7 +71,7 @@ class Toth(IsothermBaseModel):
 
         .. math::
 
-            p = \frac{n/(n_m K)}{\sqrt[t]{1-(n/n_m)^t)}}
+            p = \frac{n/(n_m K)}{\sqrt[t]{1-(n/n_m)^t}}
 
         Parameters
         ----------
@@ -97,10 +101,11 @@ class Toth(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the Toth model cannot be solved analytically
-        and must be calculated numerically.
+        This implementation evaluates the integral numerically by quadrature.
+        An analytic expression using the Gauss hypergeometric function exists
+        but is not used here.
 
         Parameters
         ----------

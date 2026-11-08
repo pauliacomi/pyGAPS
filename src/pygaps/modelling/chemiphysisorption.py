@@ -138,10 +138,11 @@ class ChemiPhysisorption(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the ChemiPhysisorption model cannot be solved analytically
-        and must be calculated numerically.
+        This implementation evaluates the integral numerically by quadrature.
+        An analytic expression combines a hypergeometric Toth site integral
+        with a logarithmic Langmuir site integral, but is not used here.
 
         Parameters
         ----------

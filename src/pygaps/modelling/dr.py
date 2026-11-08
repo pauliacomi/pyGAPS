@@ -12,7 +12,7 @@ class DR(IsothermBaseModel):
 
     .. math::
 
-        n(p) = n_t \exp\Big[-\Big(\frac{-RT\ln(p/p_0)}{\varepsilon}\Big)^{2}\Big]
+        n(p) = n_m \exp\Big[-\Big(\frac{-RT\ln(p/p_0)}{\varepsilon}\Big)^{2}\Big]
 
     The pressure passed should be in a relative basis.
 
@@ -29,8 +29,8 @@ class DR(IsothermBaseModel):
 
     There are two parameters which define the model:
 
-    * The total amount adsorbed (`n_t`), analogous to the monolayer capacity in
-      the Langmuir model.
+    * The limiting loading (`n_m`) at saturation pressure, analogous to the
+      monolayer capacity in the Langmuir model.
     * A potential energy term `e`.
 
     It describes adsorption in a single uniform type of pores. To note
@@ -47,7 +47,7 @@ class DR(IsothermBaseModel):
 
     # Model parameters
     name = 'DR'
-    formula = r"n(p) = n_t \exp [-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{2}]"
+    formula = r"n(p) = n_m \exp [-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{2}]"
     calculates = 'loading'
     param_names = ("n_m", "e")
     param_default_bounds = (
@@ -124,10 +124,11 @@ class DR(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the DR model cannot be solved analytically
-        and must be calculated numerically.
+        This implementation evaluates the integral numerically by quadrature.
+        An analytic expression using the complementary error function exists
+        but is not used here.
 
         Parameters
         ----------

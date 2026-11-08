@@ -13,7 +13,7 @@ class JensenSeaton(IsothermBaseModel):
 
     .. math::
 
-        n(p) = K p \Big[1 + \Big(\frac{K p}{(n_m (1 + k p)}\Big)^t\Big]^{-1/t}
+        n(p) = K p \Big[1 + \Big(\frac{K p}{n_m (1 + k p)}\Big)^t\Big]^{-1/t}
 
     Notes
     -----
@@ -31,7 +31,7 @@ class JensenSeaton(IsothermBaseModel):
     adsorbed phase and :math:`t` an empirical constant.
 
     The equation can be used to model both absolute and excess adsorption as
-    the pore volume can be incorporated into the definition of :math:`b`,
+    the pore volume can be incorporated into the definition of :math:`k`,
     although this can lead to negative adsorption slopes for the
     compressibility asymptote. This equation has been found to provide a
     better fit for experimental data from microporous solids than the Langmuir
@@ -48,7 +48,7 @@ class JensenSeaton(IsothermBaseModel):
 
     # Model parameters
     name = 'JensenSeaton'
-    formula = r"n(p) = K p [1 + (\frac{K p}{(n_m (1 + k p)})^t]^{-1/t}"
+    formula = r"n(p) = K p [1 + (\frac{K p}{n_m (1 + k p)})^t]^{-1/t}"
     calculates = 'loading'
     param_names = ("K", "n_m", "k", "t")
     param_default_bounds = (

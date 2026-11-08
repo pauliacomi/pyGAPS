@@ -33,9 +33,10 @@ class Virial(IsothermBaseModel):
 
     It has been applied with success to describe the behaviour of standard as
     well as supercritical isotherms. The factors are usually empirical,
-    although some relationship with physical can be determined:
-    the first constant is related to the Henry constant at zero loading, while
-    the second constant is a measure of the interaction strength with the surface.
+    although some physical interpretation is possible:
+    the Henry constant describes the low-loading adsorbate-surface affinity.
+    A and higher coefficients describe loading-dependent nonideality,
+    including adsorbate-adsorbate interactions.
 
     .. math::
 
@@ -155,20 +156,20 @@ class Virial(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the Virial model cannot be solved analytically
-        and must be calculated numerically.
+        An analytic expression in terms of loading exists, but spreading
+        pressure is not implemented for this model.
 
         Parameters
         ----------
         pressure : float
             The pressure at which to calculate the spreading pressure.
 
-        Returns
-        -------
-        float
-            Spreading pressure at specified pressure.
+        Raises
+        ------
+        NotImplementedError
+            Spreading pressure is not implemented.
         """
         raise NotImplementedError
 

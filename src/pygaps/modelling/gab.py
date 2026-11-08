@@ -64,7 +64,7 @@ class GAB(IsothermBaseModel):
         """
         Calculate pressure at specified loading.
 
-        For the BET model, an analytical inversion is possible.
+        For the GAB model, an analytical inversion is possible.
         See function code for implementation.
 
         Parameters

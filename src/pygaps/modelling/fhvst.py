@@ -43,7 +43,7 @@ class FHVST(IsothermBaseModel):
 
     .. math::
 
-        p = \frac{n_{ads}}{K_H} \frac{\theta}{1-\theta} f(\theta)
+        p = \frac{n_m}{K_H} \frac{\theta}{1-\theta} f(\theta)
 
     The general VST equation requires an expression for the activity coefficients.
     Cochran [#]_ developed a simpler, three
@@ -52,10 +52,11 @@ class FHVST(IsothermBaseModel):
 
     .. math::
 
-        p = \bigg( \frac{n_{ads}}{K_H} \frac{\theta}{1-\theta} \bigg)
+        p = \bigg( \frac{n_m}{K_H} \frac{\theta}{1-\theta} \bigg)
             \exp{\frac{\alpha^2_{1v}\theta}{1+\alpha_{1v}\theta}}
 
-    with
+    Here :math:`\theta = n/n_m`, :math:`K_H` is stored as the parameter ``K``,
+    and
 
     .. math::
 
@@ -152,10 +153,10 @@ class FHVST(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the FH-VST model cannot be solved analytically
-        and must be calculated numerically. This calculation is not implemented.
+        An analytic expression in terms of coverage exists, but spreading
+        pressure is not implemented for this model.
 
         Parameters
         ----------
@@ -165,7 +166,7 @@ class FHVST(IsothermBaseModel):
         Raises
         ------
         NotImplementedError
-            Numerical spreading-pressure integration is not implemented.
+            Spreading pressure is not implemented.
         """
         raise NotImplementedError
 

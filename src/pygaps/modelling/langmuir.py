@@ -65,10 +65,9 @@ class Langmuir(IsothermBaseModel):
 
     Here, :math:`n_m` is the moles adsorbed at the completion of the
     monolayer, and therefore the maximum possible loading.
-    The Langmuir constant is the product of the individual desorption
-    and adsorption constants :math:`k_a` and :math:`k_d` and exponentially
-    related to the energy of adsorption
-    :math:`\exp{(-\frac{E}{RT})}`.
+    With the rate convention above, the Langmuir constant is
+    :math:`K = (k_a/k_d)\exp(E_{ads}/(R_g T))`: the ratio of the adsorption
+    and desorption rate constants multiplied by the adsorption-energy factor.
 
     References
     ----------

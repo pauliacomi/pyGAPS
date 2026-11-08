@@ -123,10 +123,11 @@ class DSToth(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the DSToth model cannot be solved analytically
-        and must be calculated numerically.
+        This implementation evaluates the integral numerically by quadrature.
+        An analytic expression is the sum of the two Toth site integrals,
+        using the Gauss hypergeometric function, but is not used here.
 
         Parameters
         ----------
