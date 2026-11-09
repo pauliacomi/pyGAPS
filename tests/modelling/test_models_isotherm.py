@@ -6,8 +6,11 @@ import numpy
 import pytest
 from scipy.constants import gas_constant
 from scipy.integrate import quad
+from scipy.special import expit
 
+import pygaps
 import pygaps.modelling as models
+import pygaps.parsing as parsing
 import pygaps.utilities.exceptions as pgEx
 
 from .conftest import ANALYTICAL_INVERSE_CASES
@@ -23,6 +26,7 @@ SPREADING_PRESSURE_MODELS = [name for name in MODEL_DATA if name not in ('Virial
 ANALYTICAL_SPREADING_PRESSURES = [
     'Henry', 'Langmuir', 'DSLangmuir', 'TSLangmuir', 'BET', 'GAB', 'Freundlich', 'Quadratic', 'TemkinApprox',
     'DR', 'DA', 'Toth', 'DSToth', 'ChemiPhysisorption', 'Virial', 'FHVST',
+    'Unilan', 'Sips', 'FowlerGuggenheim', 'DubininSerpinsky',
 ]
 SPREADING_PRESSURE_CASES = [
     pytest.param(name, {}, id=name) for name in SPREADING_PRESSURE_MODELS
@@ -333,7 +337,7 @@ class TestIsothermModels:
         assert not models.is_model("horny")
         assert not models.is_model_guess("FHVST")
         assert not models.is_model_iast("DR")
-        for name in ('DA', 'GAB', 'Freundlich', 'Virial', 'FHVST', 'WVST'):
+        for name in ('DA', 'GAB', 'Freundlich', 'Virial', 'FHVST', 'WVST', 'Sips', 'DubininSerpinsky'):
             assert not models.is_model_iast(name)
         assert models.is_model_iast('DSToth')
         assert models.is_model_iast('chemiphysisorption')
@@ -348,6 +352,7 @@ class TestIsothermModels:
         expected_iast = {
             'Henry', 'Langmuir', 'DSLangmuir', 'TSLangmuir', 'Quadratic', 'BET',
             'TemkinApprox', 'Toth', 'JensenSeaton', 'DSToth', 'ChemiPhysisorption',
+            'Unilan', 'FowlerGuggenheim',
         }
         assert models._GUESS_MODELS == expected_guess
         assert set(models._IAST_MODELS) == expected_iast
@@ -964,3 +969,199 @@ class TestIsothermModels:
         assert options == ({} if add_point is None else {'add_point': add_point})
         if add_point is not None:
             assert any('deprecated and ignored' in record.message for record in caplog.records)
+
+
+NEW_MODELS = ('Unilan', 'Sips', 'FowlerGuggenheim', 'DubininSerpinsky')
+
+
+@pytest.mark.modelling
+class TestAdditionalModels:
+    @pytest.mark.parametrize('name, parameters', [
+        ('Unilan', {'n_m': 5, 'K': 2, 's': -1}),
+        ('Unilan', {'n_m': 5, 'K': 2, 's': numpy.inf}),
+        ('Sips', {'n_m': 5, 'K': 2, 't': 0}),
+        ('Sips', {'n_m': 5, 'K': -2, 't': 1}),
+        ('FowlerGuggenheim', {'n_m': 0, 'K': 2, 'g': 0}),
+        ('DubininSerpinsky', {'n_0': 2, 'c': -1}),
+    ])
+    @pytest.mark.parametrize('method', ['loading', 'pressure', 'spreading_pressure'])
+    def test_invalid_parameters_fail_explicitly(self, name, parameters, method):
+        model = models.get_isotherm_model(name, parameters=parameters)
+        with pytest.raises(pgEx.ParameterError):
+            getattr(model, method)(0.1)
+
+    @pytest.mark.parametrize('name, parameters', [('Unilan', {'s': 1}), ('Sips', {'t': 0.5})])
+    @pytest.mark.parametrize('inactive', ['n_m', 'K'])
+    def test_inactive_sites(self, name, parameters, inactive):
+        model = models.get_isotherm_model(name, parameters={'n_m': 5, 'K': 2, **parameters, inactive: 0})
+        for method in ('loading', 'spreading_pressure'):
+            actual = getattr(model, method)(1.0)
+            assert numpy.isscalar(actual) and actual == 0
+            numpy.testing.assert_array_equal(getattr(model, method)(numpy.array([[0, 1]])), [[0, 0]])
+
+    @pytest.mark.parametrize('s', [0, 1e-10, 0.000999, 0.001, 0.01, 1, 10, 100, 1000])
+    @pytest.mark.parametrize('z', [-700, -10, 0, 10, 700])
+    def test_unilan_uniform_energy_integral(self, s, z):
+        model = models.get_isotherm_model('Unilan', parameters={'n_m': 5, 'K': 1, 's': s})
+        # Normalize the dilute integral so quadrature does not discard tiny values.
+        peak = -numpy.logaddexp(0, -(z + s))
+        intervals = [-1, 1]
+        if s > 0 and -s < z < s:
+            intervals.insert(1, -z / s)
+        coverage = sum(
+            quad(
+                lambda u: numpy.exp(-numpy.logaddexp(0, -(z + s * u)) - peak),
+                low, high, epsabs=1e-11, epsrel=1e-11,
+            )[0] for low, high in zip(intervals[:-1], intervals[1:])
+        ) * numpy.exp(peak) / 2
+        integral = sum(
+            quad(
+                lambda u: numpy.logaddexp(0, z + s * u) / numpy.exp(peak),
+                low, high, epsabs=1e-11, epsrel=1e-11,
+            )[0] for low, high in zip(intervals[:-1], intervals[1:])
+        ) * numpy.exp(peak) / 2
+        pressure = numpy.exp(z)
+        assert model.loading(pressure) == pytest.approx(5 * coverage, rel=1e-8, abs=1e-310)
+        assert model.spreading_pressure(pressure) == pytest.approx(5 * integral, rel=1e-8, abs=1e-310)
+
+    @pytest.mark.parametrize('s', [0, 1e-300, 1e-10, 0.001, 1, 10, 100])
+    def test_unilan_analytical_inverse(self, s):
+        model = models.get_isotherm_model('Unilan', parameters={'n_m': 5, 'K': 3, 's': s})
+        coverage = numpy.array([1e-12, 0.01, 0.5, 0.99, 1 - 1e-12])
+        pressure = model.pressure(5 * coverage)
+        numpy.testing.assert_allclose(model.loading(pressure), 5 * coverage, rtol=1e-9, atol=1e-14)
+        # Independent uniform average evaluated at the inverted pressures.
+        for theta, p in zip(coverage[1:-1], pressure[1:-1]):
+            z = numpy.log(3) + numpy.log(p)
+            expected = quad(lambda u: expit(z + s * u), -1, 1, epsabs=1e-12)[0] / 2
+            assert expected == pytest.approx(theta, rel=1e-10)
+
+    @pytest.mark.parametrize('name, parameters', [
+        ('Unilan', {'s': 0}),
+        ('Sips', {'t': 1}),
+        ('FowlerGuggenheim', {'g': 0}),
+    ])
+    def test_langmuir_limits(self, name, parameters):
+        model = models.get_isotherm_model(name, parameters={'n_m': 5, 'K': 3, **parameters})
+        pressure = numpy.geomspace(1e-100, 1e100, 50)
+        z = numpy.log(3) + numpy.log(pressure)
+        numpy.testing.assert_allclose(model.loading(pressure), 5 * expit(z), rtol=1e-10)
+        numpy.testing.assert_allclose(model.spreading_pressure(pressure), 5 * numpy.logaddexp(0, z), rtol=1e-10)
+
+    @pytest.mark.parametrize('name, parameters', [
+        ('Unilan', {'s': 1}),
+        ('Sips', {'t': 0.6}),
+    ])
+    def test_affinity_product_overflow(self, name, parameters):
+        model = models.get_isotherm_model(name, parameters={'n_m': 5, 'K': 1e200, **parameters})
+        pressure = numpy.array([0, 1e-200, 1, 1e200])
+        assert numpy.isfinite(model.loading(pressure)).all()
+        assert numpy.isfinite(model.spreading_pressure(pressure)).all()
+        assert model.spreading_pressure(1e200) == pytest.approx(5 * 400 * numpy.log(10), rel=1e-12)
+
+    @pytest.mark.parametrize('t', [1e-6, 0.1, 0.5, 1, 2, 100])
+    def test_sips_coverage_and_inverse(self, t):
+        model = models.get_isotherm_model('Sips', parameters={'n_m': 5, 'K': 2, 't': t})
+        coverage = numpy.array([0.2, 0.5, 0.8]) if t >= 0.1 else numpy.array([0.4999, 0.5, 0.5001])
+        pressure = model.pressure(5 * coverage)
+        numpy.testing.assert_allclose(model.loading(pressure), 5 * coverage, rtol=1e-12)
+        numpy.testing.assert_allclose(model.spreading_pressure(pressure), -5 / t * numpy.log1p(-coverage), rtol=1e-12)
+
+    @pytest.mark.parametrize('g', [-100, -1, 0, 1, 3, 3.999999])
+    def test_fowler_unique_equilibrium(self, g):
+        model = models.get_isotherm_model('FowlerGuggenheim', parameters={'n_m': 5, 'K': 2, 'g': g})
+        theta = numpy.array([1e-12, 0.01, 0.49, 0.5, 0.51, 0.99, 1 - 1e-12])
+        pressure = theta / (2 * (1 - theta)) * numpy.exp(-g * theta)
+        assert numpy.all(numpy.diff(pressure) > 0)
+        numpy.testing.assert_allclose(model.loading(pressure), 5 * theta, rtol=1e-8, atol=1e-12)
+        expected = 5 * (-numpy.log1p(-theta) - g * theta**2 / 2)
+        numpy.testing.assert_allclose(model.spreading_pressure(pressure), expected, rtol=1e-9)
+
+    @pytest.mark.parametrize('g', [-100, 0, 3.9])
+    def test_fowler_saturation_vacancy(self, g):
+        model = models.get_isotherm_model('FowlerGuggenheim', parameters={'n_m': 1, 'K': 2, 'g': g})
+        assert model.loading(1e300) == 1
+        expected = numpy.log(1e300) + numpy.log(2) + g / 2
+        assert model.spreading_pressure(1e300) == pytest.approx(expected, rel=1e-12)
+
+    @pytest.mark.parametrize('g', [4, 10, numpy.nan, numpy.inf])
+    @pytest.mark.parametrize('method', ['loading', 'pressure', 'spreading_pressure'])
+    def test_fowler_rejects_multiphase_interaction(self, g, method):
+        model = models.get_isotherm_model('FowlerGuggenheim', parameters={'n_m': 5, 'K': 2, 'g': g})
+        with pytest.raises(pgEx.ParameterError, match='g < 4'):
+            getattr(model, method)(0.1)
+
+    def test_fowler_fit_bounds_and_failure_isolation(self):
+        reference = models.get_isotherm_model('FowlerGuggenheim', parameters={'n_m': 5, 'K': 2, 'g': 2})
+        loading = numpy.linspace(0.1, 4.8, 40)
+        pressure = reference.pressure(loading)
+        model = models.get_isotherm_model(
+            'FowlerGuggenheim', parameters=reference.params, param_bounds={'g': (-10, 10)},
+        )
+        original = model.to_dict()
+        bounds = model.param_bounds.copy()
+        guess = {'n_m': 6, 'K': 1.5, 'g': 1}
+        with pytest.raises(pgEx.CalculationError):
+            model.fit(pressure, loading, guess, optimization_params={'max_nfev': 1})
+        assert model.to_dict() == original
+        assert model.param_bounds == bounds
+        model.fit(pressure, loading, guess)
+        assert model.params['n_m'] > loading.max()
+        assert model.params['g'] < 4
+        numpy.testing.assert_allclose(model.pressure(loading), pressure, rtol=1e-7)
+        assert model.param_bounds == bounds
+        with pytest.raises(pgEx.ParameterError, match='param_bounds'):
+            model.fit(pressure, loading, guess, optimization_params={'bounds': (0, numpy.inf)})
+        model.param_bounds['n_m'] = (0, 4)
+        with pytest.raises(pgEx.ParameterError, match='physical fitting domain'):
+            model.fit(pressure, loading, guess)
+
+    @pytest.mark.parametrize('c', [0.5, 1, 2])
+    def test_dubinin_relative_domain(self, c, isotherm_parameters, caplog):
+        model = models.get_isotherm_model('DubininSerpinsky', parameters={'n_0': 2, 'c': c})
+        with pytest.raises(pgEx.ParameterError, match='relative pressure'):
+            pygaps.ModelIsotherm(model=model, **isotherm_parameters)
+        properties = {**isotherm_parameters, 'pressure_mode': 'relative', 'pressure_unit': None}
+        isotherm = pygaps.ModelIsotherm(model=model, **properties)
+        with caplog.at_level(logging.WARNING, logger='pygaps'):
+            loading = isotherm.loading_at(numpy.array([0, 0.1, 1 / c, 1.01, -1, numpy.inf]))
+            integral = isotherm.spreading_pressure_at(numpy.array([0, 0.1, 1 / c, 1.01, -1, numpy.inf]))
+        assert loading[0] == integral[0] == 0
+        assert numpy.isfinite(loading[1]) and numpy.isfinite(integral[1])
+        assert numpy.isnan(loading[2:]).all() and numpy.isnan(integral[2:]).all()
+        assert caplog.records
+
+    def test_dubinin_fit_keeps_pole_outside_data(self):
+        reference = models.get_isotherm_model('DubininSerpinsky', parameters={'n_0': 2, 'c': 1.5})
+        pressure = numpy.linspace(0.01, 0.6, 40)
+        loading = reference.loading(pressure)
+        model = models.get_isotherm_model('DubininSerpinsky', param_bounds={'c': (0, 10)})
+        model.fit(pressure, loading, model.initial_guess(pressure, loading))
+        assert model.params['c'] * pressure.max() < 1
+        assert model.param_bounds['c'] == (0, 10)
+        numpy.testing.assert_allclose(model.loading(pressure), loading, rtol=1e-7)
+        with pytest.raises(pgEx.ParameterError, match='relative pressures'):
+            model.fit([0.1, 1.1], [1, 2], {'n_0': 2, 'c': 0.1})
+
+    @pytest.mark.parametrize('name', NEW_MODELS)
+    @pytest.mark.parametrize('mode', ['absolute', 'relative', 'log'])
+    def test_public_fit_and_serialization(self, name, mode, isotherm_parameters):
+        parameters = MODEL_DATA[name]['test_parameters']
+        reference = models.get_isotherm_model(name, parameters=parameters)
+        pressure = numpy.geomspace(0.001, 0.9 if name == 'DubininSerpinsky' else 10, 48)
+        loading = reference.loading(pressure)
+        properties = dict(isotherm_parameters)
+        if name == 'DubininSerpinsky':
+            properties.update(pressure_mode='relative', pressure_unit=None)
+        point = pygaps.PointIsotherm(pressure=pressure, loading=loading, **properties)
+        fitted = models.model_iso(point, model=name, residual_mode=mode)
+        numpy.testing.assert_allclose(fitted.loading_at(pressure), loading, rtol=1e-5)
+        assert fitted.model.fit_info['residual_mode'] == mode
+        restored = parsing.isotherm_from_json(parsing.isotherm_to_json(fitted))
+        assert restored.model.name == fitted.model.name
+        assert restored.model.params == fitted.model.params
+        assert restored.model.fit_info == fitted.model.fit_info
+        numpy.testing.assert_array_equal(restored.model.pressure_range, fitted.model.pressure_range)
+        numpy.testing.assert_array_equal(restored.model.loading_range, fitted.model.loading_range)
+        numpy.testing.assert_allclose(restored.loading_at(pressure), loading, rtol=1e-5)
+        assert not models.is_model_guess(name)

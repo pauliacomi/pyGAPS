@@ -61,6 +61,10 @@ Currently the models implemented are:
 - :mod:`~pygaps.modelling.wvst` - Wilson Vacancy Solution Theory (W-VST)
 - :mod:`~pygaps.modelling.fhvst` - Flory-Huggins Vacancy Solution Theory
   (FH-VST)
+- :mod:`~pygaps.modelling.unilan` - Uniform-energy Langmuir (Unilan)
+- :mod:`~pygaps.modelling.sips` - Sips (Langmuir-Freundlich)
+- :mod:`~pygaps.modelling.fowlerguggenheim` - Single-phase Fowler-Guggenheim
+- :mod:`~pygaps.modelling.dubininserpinsky` - Dubinin-Serpinsky water clusters
 
 For an explanation of each model, visit its respective reference page. Custom
 models can also be added to the list if you are willing to write them. See the
@@ -286,11 +290,13 @@ pass ``temperature`` in Kelvin:
 Pressure domains
 ~~~~~~~~~~~~~~~~
 
-DR and DA require normalized relative pressure. For these models,
+DR, DA and DubininSerpinsky require normalized relative pressure.
+For these models,
 ``ModelIsotherm`` requires ``pressure_mode='relative'``;
 convert other pressure modes on the ``PointIsotherm`` before fitting.
 Standalone models also assume normalized relative pressure. Model selection
-skips DR/DA when the input pressure mode is incompatible.
+skips these models when the input pressure mode is incompatible.
+DubininSerpinsky additionally requires ``c*p < 1``.
 
 BET and GAB physical pressure domain is ``p < 1/N`` (BET) or ``p < 1/K`` (GAB).
 ``ModelIsotherm.loading_at`` and ``spreading_pressure_at`` check these limits

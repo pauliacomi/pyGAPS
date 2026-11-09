@@ -333,6 +333,42 @@ MODEL_DATA = {
             'spreading_pressure': [0.0, 15.77393361, 25.0],
         },
     },
+    'Unilan': {
+        'initial_guess': {'n_m': 1.1, 'K': 1 / 1.1, 's': 1},
+        'test_parameters': {'n_m': 5, 'K': 2, 's': 1},
+        'test_values': {
+            'pressure': [0, 0.1, 0.5, 2],
+            'loading': [0, 0.907897087, 2.5, 3.923612987],
+            'spreading_pressure': [0, 1.028200251751, 3.669095185103, 8.180680854528],
+        },
+    },
+    'Sips': {
+        'initial_guess': {'n_m': 1.1, 'K': 1 / 1.1, 't': 1},
+        'test_parameters': {'n_m': 5, 'K': 2, 't': 0.5},
+        'test_values': {
+            'pressure': [0, 0.125, 0.5, 2],
+            'loading': [0, 5 / 3, 2.5, 10 / 3],
+            'spreading_pressure': [0, 4.054651081082, 6.931471805599, 10.986122886681],
+        },
+    },
+    'FowlerGuggenheim': {
+        'initial_guess': {'n_m': 1.1, 'K': 1 / 1.1, 'g': 0},
+        'test_parameters': {'n_m': 5, 'K': 2, 'g': 1},
+        'test_values': {
+            'pressure': [0, 0.102341344135, 0.303265329856, 0.898657928234],
+            'loading': [0, 1, 2.5, 4],
+            'spreading_pressure': [0, 1.015717756571, 2.840735902800, 6.447189562171],
+        },
+    },
+    'DubininSerpinsky': {
+        'initial_guess': {'n_0': 1.1, 'c': 1 / 2.1},
+        'test_parameters': {'n_0': 2, 'c': 0.5},
+        'test_values': {
+            'pressure': [0, 0.2, 0.5, 1],
+            'loading': [0, 2 / 9, 2 / 3, 2],
+            'spreading_pressure': [0, 0.210721031316, 0.575364144904, 1.386294361120],
+        },
+    },
 }
 
 # Domains are pressure for loading-native models, loading for pressure-native models.
@@ -355,6 +391,10 @@ FIT_DOMAINS = {
     'Virial': (0.001, 2),
     'FHVST': (0.001, 24),
     'WVST': (0.001, 24),
+    'Unilan': (0.001, 100),
+    'Sips': (0.001, 100),
+    'FowlerGuggenheim': (0.001, 4.9),
+    'DubininSerpinsky': (0.001, 0.99),
 }
 
 FIT_PARAMETER_OVERRIDES = {
@@ -374,6 +414,11 @@ ANALYTICAL_INVERSE_CASES = [
     ('DR', {}, 10, 1),
     ('Quadratic', {}, 20, float('inf')),
     ('Toth', {}, 5, float('inf')),
+    ('Unilan', {}, 5, float('inf')),
+    ('Unilan', {'s': 0}, 5, float('inf')),
+    ('Sips', {}, 5, float('inf')),
+    ('DubininSerpinsky', {}, 2, 1),
+    ('DubininSerpinsky', {'c': 2}, float('inf'), float('inf')),
     ('BET', {'N': 0}, 10, float('inf')),
     ('BET', {'C': 0.05}, float('inf'), float('inf')),
     ('BET', {'C': 0.01}, float('inf'), float('inf')),

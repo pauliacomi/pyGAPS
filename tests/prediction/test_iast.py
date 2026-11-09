@@ -128,6 +128,8 @@ class TestIAST:
         ('Toth', {'t': 2.0}),
         ('DSToth', {'n_m1': 5, 'K1': 3, 't1': 0.6, 'n_m2': 2, 'K2': 1, 't2': 2}),
         ('ChemiPhysisorption', {'n_m1': 5, 'K1': 3, 't1': 0.6, 'n_m2': 2, 'K2': 1, 'Ea': 1000}),
+        ('Unilan', {'s': 1}),
+        ('FowlerGuggenheim', {'g': 2}),
     ])
     def test_iast_model_spreading_pressure(self, name, parameters, isotherm_parameters):
         parameters = parameters if name in ('DSToth', 'ChemiPhysisorption') else {'n_m': 5.0, 'K': 3.0, **parameters}

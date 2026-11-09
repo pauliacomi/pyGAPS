@@ -32,6 +32,10 @@ _MODELS = [
     "JensenSeaton",
     "FHVST",
     "WVST",
+    "Unilan",
+    "Sips",
+    "FowlerGuggenheim",
+    "DubininSerpinsky",
 ]
 
 # This list has all the models which are consistent with the Whittaker method.
