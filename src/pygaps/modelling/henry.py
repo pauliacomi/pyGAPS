@@ -45,7 +45,7 @@ class Henry(IsothermBaseModel):
     calculates = 'loading'
     supports_iast = True
     guess_priority = 0
-    param_names = "K"
+    param_names = ("K",)
     param_default_bounds = ((0.0, numpy.inf),)
 
     def loading(self, pressure):
@@ -139,15 +139,17 @@ class Henry(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the Toth correction.
 
         Returns
         -------
-        float
-            The Toth correction, :math:`\Psi`.
+        float or ndarray
+            The Toth correction, :math:`\Psi`. Zero with the shape of the
+            input pressure.
         """
-        return 0
+        correction = numpy.zeros_like(numpy.asarray(pressure, dtype=float))
+        return correction.item() if correction.ndim == 0 else correction
 
     def initial_guess(self, pressure, loading):
         """

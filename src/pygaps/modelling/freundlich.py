@@ -150,15 +150,17 @@ class Freundlich(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the Toth correction.
 
         Returns
         -------
-        float
-            The Toth correction, :math:`\Psi`.
+        float or ndarray
+            The Toth correction, :math:`\Psi`. Equal to :math:`m - 1` with
+            the shape of the input pressure.
         """
-        return self.params["m"] - 1
+        correction = numpy.full_like(numpy.asarray(pressure, dtype=float), self.params["m"] - 1)
+        return correction.item() if correction.ndim == 0 else correction
 
     def initial_guess(self, pressure, loading):
         """

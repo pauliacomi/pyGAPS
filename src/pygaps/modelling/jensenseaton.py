@@ -205,5 +205,4 @@ class JensenSeaton(IsothermBaseModel):
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
         guess = {"K": langmuir_k, "n_m": saturation_loading, "k": 0.1, "t": 1}
         guess = self.initial_guess_bounds(guess)
-        print(guess)
         return guess
