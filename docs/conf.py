@@ -103,6 +103,9 @@ nitpick_ignore = [
     # Third-party types without a local API target.
     ('py:class', 'pandas.DataFrame'),
     ('py:class', 'pandas.Series'),
+    # numpy.typing.ArrayLike is re-exported from the private numpy._typing
+    # module, which has no documented API page to link to.
+    ('py:class', 'numpy._typing.ArrayLike'),
 ]
 
 # -- Options for HTML output ---------------------------------------------------
