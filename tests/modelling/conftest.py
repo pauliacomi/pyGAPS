@@ -330,7 +330,7 @@ MODEL_DATA = {
         'test_values': {
             'pressure': [0.0, 0.101346218, 0.534999558],
             'loading': [0.0, 0.2, 1.0],
-            'spreading_pressure': [0.0, 15.77393361, 25.0],
+            'spreading_pressure': [0.0, 0.20133854063714926, 1.0339957025836204],
         },
     },
     'Unilan': {

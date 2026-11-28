@@ -22,10 +22,10 @@ from .conftest import MODEL_DATA
 FIT_RTOL = 1e-4
 FIT_ATOL = 1e-10
 ANALYTICAL_INVERSES = ['Henry', 'Langmuir', 'DSLangmuir', 'BET', 'GAB', 'Freundlich', 'DA', 'DR', 'Quadratic', 'Toth']
-SPREADING_PRESSURE_MODELS = [name for name in MODEL_DATA if name not in ('Virial', 'FHVST', 'WVST')]
+SPREADING_PRESSURE_MODELS = [name for name in MODEL_DATA if name not in ('Virial', 'FHVST')]
 ANALYTICAL_SPREADING_PRESSURES = [
     'Henry', 'Langmuir', 'DSLangmuir', 'TSLangmuir', 'BET', 'GAB', 'Freundlich', 'Quadratic', 'TemkinApprox',
-    'DR', 'DA', 'Toth', 'DSToth', 'ChemiPhysisorption', 'Virial', 'FHVST',
+    'DR', 'DA', 'Toth', 'DSToth', 'ChemiPhysisorption', 'Virial', 'FHVST', 'WVST',
     'Unilan', 'Sips', 'FowlerGuggenheim', 'DubininSerpinsky',
 ]
 SPREADING_PRESSURE_CASES = [
@@ -590,6 +590,43 @@ class TestIsothermModels:
                 numpy.testing.assert_allclose(filtered.pressure(loading), model.pressure(loading))
                 assert filtered.fit_info['n_points'] == len(loading)
 
+    def test_virial_linear_solve_matches_nonlinear(self):
+        """The default log fit must equal the iterative solution it replaces."""
+        loading = numpy.geomspace(0.001, 2, 48)
+        design = numpy.column_stack((numpy.ones_like(loading), loading, loading**2, loading**3))
+        coefficients = numpy.array([-numpy.log(2), 0.1, 0.01, 0.001])
+        pressure = loading * numpy.exp(design @ coefficients)
+        pressure *= 1 + 0.005 * numpy.sin(numpy.arange(len(loading)))
+
+        linear = models.get_isotherm_model('Virial')
+        linear.fit(pressure, loading, {'K': 2, 'A': 0.1, 'B': 0.01, 'C': 0.001})
+
+        # Any optimizer option must select the nonlinear path.
+        nonlinear = models.get_isotherm_model('Virial')
+        nonlinear.fit(
+            pressure, loading, {'K': 2, 'A': 0.1, 'B': 0.01, 'C': 0.001},
+            optimization_params={'max_nfev': 5000},
+        )
+
+        for key in ('K', 'A', 'B', 'C'):
+            assert linear.params[key] == pytest.approx(nonlinear.params[key], rel=1e-6, abs=1e-9)
+        assert linear.fit_info['rmse_residual_mode'] == pytest.approx(
+            nonlinear.fit_info['rmse_residual_mode'], rel=1e-6,
+        )
+        # K stays positive by construction rather than by a bound.
+        assert linear.params['K'] > 0
+
+    def test_virial_linear_solve_requires_log_residual(self):
+        """Non-log objectives are not the linear system's minimizer."""
+        loading = numpy.geomspace(0.001, 2, 32)
+        design = numpy.column_stack((numpy.ones_like(loading), loading, loading**2, loading**3))
+        coefficients = numpy.array([-numpy.log(2), 0.1, 0.01, 0.001])
+        pressure = loading * numpy.exp(design @ coefficients)
+        for mode in ('absolute', 'relative'):
+            model = models.get_isotherm_model('Virial')
+            model.fit(pressure, loading, {'K': 2, 'A': 0.1, 'B': 0.01, 'C': 0.001}, residual_mode=mode)
+            assert model.fit_info['residual_mode'] == mode
+
     @pytest.mark.parametrize('name', ['FHVST', 'WVST'])
     def test_pressure_native_residuals(self, name):
         reference, pressure, loading, _ = make_fit_case(name)
@@ -644,12 +681,6 @@ class TestIsothermModels:
         for i, p in enumerate(test_values['pressure']):
             assert numpy.isclose(model.spreading_pressure(p), test_values['spreading_pressure'][i], 0.001)
 
-    @pytest.mark.parametrize('m_name', ['WVST'])
-    def test_models_spreading_pressure_unsupported(self, m_name):
-        model = models.get_isotherm_model(m_name, **MODEL_CONTEXT.get(m_name, {}))
-        with pytest.raises(NotImplementedError):
-            model.spreading_pressure(1)
-
     @pytest.mark.parametrize('m_name, overrides', SPREADING_PRESSURE_CASES)
     def test_models_s_pressure_integral(self, m_name, overrides):
         parameters = {**MODEL_DATA[m_name]['test_parameters'], **overrides}
@@ -674,7 +705,10 @@ class TestIsothermModels:
                 model.spreading_pressure(float(p * numpy.exp(step)))
                 - model.spreading_pressure(float(p * numpy.exp(-step)))
             ) / (2 * step)
-            assert derivative == pytest.approx(model.loading(p), rel=1e-7, abs=1e-12)
+            # The finite difference divides a small spreading-pressure difference
+            # by a small step; models whose pi depends on a numerical loading
+            # inverse inherit its ~1e-12 root tolerance, amplified here.
+            assert derivative == pytest.approx(model.loading(p), rel=1e-6, abs=1e-12)
 
     @pytest.mark.parametrize('m_name', ANALYTICAL_SPREADING_PRESSURES)
     def test_models_s_pressure_array_and_origin(self, m_name):

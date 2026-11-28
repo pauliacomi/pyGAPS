@@ -148,26 +148,85 @@ class WVST(IsothermBaseModel):
         r"""
         Calculate spreading pressure at specified gas pressure.
 
-        Function that calculates spreading pressure by solving the
-        following integral at each point i.
+        The integral
 
         .. math::
 
             \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        Spreading pressure is not implemented for this model.
+        is evaluated analytically. With :math:`\theta = n/n_m` and
+        :math:`g(\theta) = \ln(p/n)`, integration by parts gives
+
+        .. math::
+
+            \pi = n_m \left[\theta\, g(\theta) + \theta
+                  - \int_0^\theta g(t)\,\mathrm{d}t\right].
+
+        With :math:`a = 1 - \Lambda_{v1}` and :math:`b = 1 - \Lambda_{1v}`,
+        the integrand is
+        :math:`g = -\ln(K/\Lambda_{1v}) - \ln(1-\theta) + \ln(1-a\theta)
+        - \Lambda_{v1}a\theta/(1-a\theta) - \ln(\Lambda_{1v}+b\theta)
+        - b\theta/(\Lambda_{1v}+b\theta)` and its antiderivative is
+
+        .. math::
+
+            I(\theta) = -\theta\ln\!\left(\frac{K}{\Lambda_{1v}}\right)
+            + (1-\theta)\ln(1-\theta)
+            - \frac{(1-a\theta)\ln(1-a\theta)}{a}
+            + \frac{\Lambda_{v1}}{a}\left[\ln(1-a\theta)+a\theta\right]
+            - \frac{(\Lambda_{1v}+b\theta)\ln(\Lambda_{1v}+b\theta)}{b}
+            + \frac{\Lambda_{1v}}{b}\ln(\Lambda_{1v}+b\theta)
+            + \frac{\Lambda_{1v}}{b}\ln\!\left(\frac{\Lambda_{1v}+b\theta}
+            {\Lambda_{1v}}\right).
+
+        The Wilson limits :math:`\Lambda_{v1}=1` and :math:`\Lambda_{1v}=1`
+        are exact: the corresponding :math:`a` or :math:`b` integrand terms
+        vanish identically and are dropped.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
-        Raises
-        ------
-        NotImplementedError
-            Spreading pressure is not implemented.
+        Returns
+        -------
+        float or ndarray
+            Spreading pressure, preserving shape and the loading inverse's
+            element-wise NaN policy for invalid or unavailable pressures.
         """
-        raise NotImplementedError
+        coverage = self.loading(pressure) / self.params['n_m']
+        n_m = self.params['n_m']
+        K = self.params['K']
+        L1v = self.params['L1v']
+        Lv1 = self.params['Lv1']
+        a = 1 - Lv1
+        b = 1 - L1v
+
+        def log_ratio(theta):
+            value = -numpy.log(K / L1v) - numpy.log1p(-theta)
+            if a != 0:
+                value += numpy.log1p(-a * theta) - Lv1 * a * theta / (1 - a * theta)
+            if b != 0:
+                value += -numpy.log(L1v + b * theta) - b * theta / (L1v + b * theta)
+            return value
+
+        def integral(theta):
+            value = -theta * numpy.log(K / L1v) + (1 - theta) * numpy.log1p(-theta)
+            if a != 0:
+                value += -(1 - a * theta) * numpy.log1p(-a * theta) / a
+                value += (Lv1 / a) * (numpy.log1p(-a * theta) + a * theta)
+            else:
+                value += theta
+            if b != 0:
+                value += -(L1v + b * theta) * numpy.log(L1v + b * theta) / b
+                value += (L1v / b) * numpy.log(L1v)
+                value += (L1v / b) * numpy.log1p(b * theta / L1v)
+            return value
+
+        with numpy.errstate(divide='ignore', invalid='ignore'):
+            values = n_m * (coverage * log_ratio(coverage) + coverage - integral(coverage))
+        values = numpy.where(numpy.isnan(coverage), numpy.nan, values)
+        return values.item() if values.ndim == 0 else values
 
     def _log_pressure(self, logit):
         """Evaluate log-pressure using positive coverage-vacancy sums.
