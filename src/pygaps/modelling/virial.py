@@ -14,6 +14,90 @@ from pygaps.utilities.exceptions import CalculationError
 from pygaps.utilities.exceptions import ParameterError
 
 
+class _LinearFitResult:
+    """Minimal result container matching the linear Virial solve.
+
+    Parameters
+    ----------
+    x : ndarray
+        Solved coefficients in the model's parameter order.
+    cost : float
+        Half the sum of squared log residuals, matching SciPy's convention.
+    """
+
+    def __init__(self, x, cost):
+        self.x = x
+        self.cost = cost
+
+
+def _linear_virial_coefficients(loading, observed_log_ratio):
+    """Solve the linear Virial system by least squares.
+
+    The residual ``A n + B n^2 + C n^3 - ln K - ln(p/n)`` is linear in
+    ``(-ln K, A, B, C)``, so the minimizer is a single dense solve.
+
+    Parameters
+    ----------
+    loading : ndarray
+        Observed loadings, all strictly positive.
+    observed_log_ratio : ndarray
+        Observed ``ln(p/n)`` values.
+
+    Returns
+    -------
+    ndarray
+        Coefficients ordered as ``(-ln K, A, B, C)``.
+
+    Raises
+    ------
+    CalculationError
+        If the design matrix is rank deficient and no unique solution exists.
+    """
+    design = numpy.column_stack(
+        (numpy.ones_like(loading), loading, loading**2, loading**3)
+    )
+    coefficients, _, rank, _ = numpy.linalg.lstsq(design, observed_log_ratio, rcond=None)
+    if rank < design.shape[1]:
+        raise CalculationError(
+            "The virial polynomial is rank deficient at the observed loadings; "
+            "the linear solve has no unique solution."
+        )
+    return coefficients
+
+
+def _linear_solve_applies(optimization_params, residual_mode, bounds):
+    """Decide whether the linear Virial solve reproduces the requested fit.
+
+    The closed form minimizes the logarithmic residual only. Any option that
+    changes the objective, the loss, the parameter domain or the solver
+    requires the nonlinear path so the requested behavior is preserved.
+
+    Parameters
+    ----------
+    optimization_params : dict
+        User-supplied optimizer options; empty when none were given.
+    residual_mode : str
+        Validated residual definition.
+    bounds : list
+        Parameter bounds in the model's parameter order.
+
+    Returns
+    -------
+    bool
+        True when the linear solve is equivalent to the requested fit.
+    """
+    if optimization_params:
+        return False
+    if residual_mode != 'log':
+        return False
+    # The linear solve is unconstrained; only the default infinite A/B/C bounds
+    # and a positive lower bound on K are reproduced exactly.
+    lower, upper = bounds
+    return lower[0] > 0 and all(
+        low == -numpy.inf and high == numpy.inf for low, high in zip(lower[1:], upper[1:])
+    )
+
+
 class Virial(IsothermBaseModel):
     r"""
     A virial isotherm model with 3 factors.
@@ -305,18 +389,26 @@ class Virial(IsothermBaseModel):
                 predicted = numpy.exp(residual) * pressure
             return _fit_residual(predicted, pressure, residual_mode)
 
-        kwargs = {
-            "fun": fit_func,  # fitting function
-            "x0": guess,  # initial guess
-            "bounds": bounds,  # bounds of the parameters
-            "args": (loading, ln_p_over_n),  # extra arguments to the fit function
-            # "loss": 'huber',                     # use a loss function against outliers
-            # "f_scale": 0.1,                      # scale of outliers
-        }
-        if optimization_params:
-            kwargs.update(optimization_params)
+        if _linear_solve_applies(optimization_params, residual_mode, bounds):
+            coefficients = _linear_virial_coefficients(loading, ln_p_over_n)
+            # The solve returns (-ln K, A, B, C); K must stay positive by construction.
+            x = numpy.array([numpy.exp(-coefficients[0]), coefficients[1], coefficients[2], coefficients[3]])
+            log_ratio = log_residual(x, loading, ln_p_over_n)
+            cost = 0.5 * float(numpy.dot(log_ratio, log_ratio))
+            opt_res = _LinearFitResult(x, cost)
+        else:
+            kwargs = {
+                "fun": fit_func,  # fitting function
+                "x0": guess,  # initial guess
+                "bounds": bounds,  # bounds of the parameters
+                "args": (loading, ln_p_over_n),  # extra arguments to the fit function
+                # "loss": 'huber',                     # use a loss function against outliers
+                # "f_scale": 0.1,                      # scale of outliers
+            }
+            if optimization_params:
+                kwargs.update(optimization_params)
 
-        opt_res = self.fit_leastsq(kwargs)
+            opt_res = self.fit_leastsq(kwargs)
 
         # Evaluate final predictions without publishing trial parameters on self.
         trial_model = copy(self)
