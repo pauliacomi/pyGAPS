@@ -326,8 +326,64 @@ class TestIsothermModels:
         model.params.update(A=-2.0, B=0.5)
         numpy.testing.assert_allclose(model.loading(model.pressure(numpy.array([0.1, 2.0]))), [0.1, 2.0], rtol=1e-9)
 
+    def test_fit_quality_diagnostics_reported(self, caplog):
+        """Bound-pinned and ill-conditioned fits must be reported as such."""
+        # Bound pinning: data generated with m=4 against an upper bound of 3.
+        pressure = numpy.geomspace(0.001, 0.99, 40)
+        truth = models.get_isotherm_model('DA', parameters={'n_m': 5.0, 'e': 8000.0, 'm': 4.0}, temperature=300)
+        loading = truth.loading(pressure)
+        pinned = models.get_isotherm_model(
+            'DA', parameters={'n_m': 5.0, 'e': 8000.0, 'm': 3.0}, temperature=300,
+            param_bounds={'m': (1, 3)},
+        )
+        with caplog.at_level(logging.WARNING, logger='pygaps'):
+            pinned.fit(pressure, loading, pinned.initial_guess(pressure, loading))
+        assert pinned.fit_info['active_bounds'] == ['m']
+        assert any('pinned parameter' in record.message and "'m'" in record.message for record in caplog.records)
+        assert pinned.fit_info['parameter_stderr'] is not None
+        assert pinned.fit_info['optimizer_message']
+
+        # Rank deficiency: ChemiPhysisorption at one temperature is degenerate in
+        # n_m2 and Ea. The curve fits perfectly, but the split between the two
+        # parameters is arbitrary and the condition number flags it.
+        degenerate = models.get_isotherm_model('ChemiPhysisorption', temperature=300)
+        reference = models.get_isotherm_model(
+            'ChemiPhysisorption',
+            parameters={'K1': 0.5, 'n_m1': 3.0, 't1': 0.8, 'K2': 0.1, 'n_m2': 2.0, 'Ea': 1000},
+            temperature=300,
+        )
+        chemi_loading = reference.loading(pressure)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger='pygaps'):
+            degenerate.fit(
+                pressure, chemi_loading, degenerate.initial_guess(pressure, chemi_loading),
+                optimization_params={'max_nfev': 5000},
+            )
+        assert degenerate.fit_info['jacobian_condition'] > 1e8
+        assert any('individually identifiable' in record.message for record in caplog.records)
+        # The curve still fits essentially perfectly: diagnostics flag the parameters, not the curve.
+        assert degenerate.fit_info['rmse'] < 1e-8
+        # Any reported stderr is meaningless here; the identifiable amplitude must match.
+        amplitude_fitted = degenerate.params['n_m2'] * numpy.exp(
+            -degenerate.params['Ea'] / (gas_constant * 300)
+        )
+        amplitude_true = 2.0 * numpy.exp(-1000 / (gas_constant * 300))
+        assert amplitude_fitted == pytest.approx(amplitude_true, rel=1e-4)
+
+    def test_fit_quality_diagnostics_well_conditioned(self):
+        """A clean fit reports finite stderr, no active bounds, low condition."""
+        reference, pressure, loading, _ = make_fit_case('Langmuir')
+        model, guess = make_fitting_model(reference, pressure, loading)
+        model.fit(pressure, loading, guess)
+        info = model.fit_info
+        assert info['active_bounds'] == []
+        assert info['jacobian_condition'] < 1e6
+        stderr = info['parameter_stderr']
+        assert stderr is not None
+        assert set(stderr) == set(model.param_names)
+        assert all(numpy.isfinite(value) and value >= 0 for value in stderr.values())
+
     def test_check_functions(self):
-        """Test the model checking functions."""
         assert models.is_model("Henry")
         assert models.is_model("henry")
         assert models.is_model("henRY")

@@ -10,9 +10,11 @@ from scipy import optimize
 
 from pygaps import logger
 from pygaps.modelling._model_math import _fit_pressure_bounds
+from pygaps.modelling._model_math import _fit_quality_diagnostics
 from pygaps.modelling._model_math import _fit_residual
 from pygaps.modelling._model_math import _fit_statistics
 from pygaps.modelling._model_math import _validate_fit_residual
+from pygaps.modelling._model_math import _warn_fit_quality
 from pygaps.utilities.exceptions import CalculationError
 from pygaps.utilities.exceptions import ParameterError
 
@@ -578,6 +580,15 @@ class IsothermBaseModel(abc.ABC):
         fit_info = _fit_statistics(
             predicted, observed, residuals, residual_mode, opt_res.cost,
         )
+        fit_info.update(_fit_quality_diagnostics(
+            getattr(opt_res, 'jac', None),
+            param_names,
+            opt_res.cost,
+            len(observed),
+            active_mask=getattr(opt_res, 'active_mask', None),
+            message=getattr(opt_res, 'message', None),
+        ))
+        _warn_fit_quality(self.name, fit_info)
 
         # Publish parameters and both metrics together, only after successful evaluation.
         for i, _ in enumerate(param_names):

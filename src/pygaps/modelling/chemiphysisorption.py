@@ -34,6 +34,16 @@ class ChemiPhysisorption(IsothermBaseModel):
     This was applied by the Petit group to CO_2 isotherms measured at
     temperatures in the range 288-393 K, and pressures up to 1 bar.
 
+    Warning
+    -------
+    At a single temperature, ``n_m2`` and ``Ea`` enter the model only through
+    the product ``n_m2 * exp(-Ea / (R T))``, so they are not individually
+    identifiable from one isotherm: different (``n_m2``, ``Ea``) pairs give
+    identical loading curves. Fitting one isotherm determines only their
+    product; individual values reflect the starting guess. Interpreting the
+    fitted ``Ea`` as a physical activation energy, or extrapolating to other
+    temperatures, requires simultaneous fitting at several temperatures.
+
     References
     ----------
     .. [#] Low, M-Y A.; Danaci, D.; Azzan, H.; Woodward, R. T.; Petit, C.

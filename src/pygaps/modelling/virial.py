@@ -6,9 +6,11 @@ import numpy
 from numpy.typing import ArrayLike
 
 from pygaps import logger
+from pygaps.modelling._model_math import _fit_quality_diagnostics
 from pygaps.modelling._model_math import _fit_residual
 from pygaps.modelling._model_math import _fit_statistics
 from pygaps.modelling._model_math import _validate_fit_residual
+from pygaps.modelling._model_math import _warn_fit_quality
 from pygaps.modelling.base_model import IsothermBaseModel
 from pygaps.utilities.exceptions import CalculationError
 from pygaps.utilities.exceptions import ParameterError
@@ -23,11 +25,15 @@ class _LinearFitResult:
         Solved coefficients in the model's parameter order.
     cost : float
         Half the sum of squared log residuals, matching SciPy's convention.
+    design : ndarray, optional
+        Least-squares design matrix, exposed as ``jac`` for fit diagnostics.
     """
 
-    def __init__(self, x, cost):
+    def __init__(self, x, cost, design=None):
         self.x = x
         self.cost = cost
+        self.jac = design
+        self.message = 'linear least-squares Virial solve'
 
 
 def _linear_virial_coefficients(loading, observed_log_ratio):
@@ -395,7 +401,9 @@ class Virial(IsothermBaseModel):
             x = numpy.array([numpy.exp(-coefficients[0]), coefficients[1], coefficients[2], coefficients[3]])
             log_ratio = log_residual(x, loading, ln_p_over_n)
             cost = 0.5 * float(numpy.dot(log_ratio, log_ratio))
-            opt_res = _LinearFitResult(x, cost)
+            opt_res = _LinearFitResult(x, cost, design=numpy.column_stack(
+                (numpy.ones_like(loading), loading, loading**2, loading**3)
+            ))
         else:
             kwargs = {
                 "fun": fit_func,  # fitting function
@@ -425,6 +433,14 @@ class Virial(IsothermBaseModel):
             residual_mode,
             opt_res.cost,
         )
+        fit_info.update(_fit_quality_diagnostics(
+            getattr(opt_res, 'jac', None),
+            param_names,
+            opt_res.cost,
+            len(pressure),
+            message=getattr(opt_res, 'message', None),
+        ))
+        _warn_fit_quality(self.name, fit_info)
 
         # assign params
         for index, _ in enumerate(param_names):

@@ -73,6 +73,116 @@ def _fit_statistics(
     }
 
 
+def _warn_fit_quality(model_name: str, fit_info: dict) -> None:
+    """Log a warning when a successful fit shows a quality problem.
+
+    Parameters
+    ----------
+    model_name : str
+        Model name used in the message.
+    fit_info : dict
+        Statistics and diagnostics describing the completed fit.
+    """
+    if fit_info['active_bounds']:
+        logger.warning(
+            f"{model_name} fit pinned parameter(s) {fit_info['active_bounds']} at a bound; "
+            "their values reflect the bound, not the data."
+        )
+    condition = fit_info.get('jacobian_condition')
+    if condition is not None and (not numpy.isfinite(condition) or condition > 1e8):
+        logger.warning(
+            f"{model_name} fit Jacobian is singular or ill-conditioned "
+            f"(condition number {condition:.3g}); the fitted parameters are not "
+            "individually identifiable from this data, even though the curve fits well."
+        )
+
+
+def _fit_quality_diagnostics(
+    jacobian: ArrayLike | None,
+    param_names: list[str],
+    cost: float,
+    n_points: int,
+    active_mask: ArrayLike | None = None,
+    message: str | None = None,
+) -> dict:
+    """Compute fit-quality diagnostics from a least-squares solution.
+
+    Parameters
+    ----------
+    jacobian : ndarray or None
+        Residual Jacobian at the solution, one column per parameter. Column
+        norms are used to scale the singular values, so the condition number
+        is unit-independent. None disables Jacobian-based diagnostics.
+    param_names : list of str
+        Parameter names in Jacobian column order.
+    cost : float
+        Half the sum of squared residuals at the solution.
+    n_points : int
+        Number of observations.
+    active_mask : ndarray of int, optional
+        SciPy's active_mask; nonzero entries mark parameters pinned at a
+        bound.
+    message : str, optional
+        Optimizer termination message, or a short description of the
+        solution method for closed-form fits.
+
+    Returns
+    -------
+    dict
+        ``active_bounds`` lists parameters pinned at a bound;
+        ``jacobian_condition`` is the condition number of the column-normalized
+        Jacobian (None when unavailable); ``parameter_stderr`` maps each
+        parameter to the nominal standard error from ``s^2 (J^T J)^-1`` (None
+        when degrees of freedom are exhausted, the Jacobian is singular or a
+        robust loss makes the variance estimate meaningless); and
+        ``optimizer_message`` reports how the fit terminated.
+    """
+    diagnostics: dict = {
+        'active_bounds': [],
+        'jacobian_condition': None,
+        'parameter_stderr': None,
+        'optimizer_message': message,
+    }
+    if active_mask is not None:
+        mask = numpy.broadcast_to(numpy.asarray(active_mask), (len(param_names),))
+        diagnostics['active_bounds'] = [
+            name for name, flag in zip(param_names, mask) if flag
+        ]
+    if jacobian is None:
+        return diagnostics
+
+    jac = numpy.asarray(jacobian, dtype=float)
+    with numpy.errstate(divide='ignore', invalid='ignore'):
+        norms = numpy.linalg.norm(jac, axis=0)
+        usable = numpy.isfinite(norms) & (norms > 0)
+        scaled = jac[:, usable] / norms[usable]
+        singular_values = numpy.linalg.svd(scaled, compute_uv=False) if scaled.size else numpy.array([])
+        if singular_values.size and singular_values[-1] > 0:
+            diagnostics['jacobian_condition'] = float(singular_values[0] / singular_values[-1])
+        else:
+            diagnostics['jacobian_condition'] = float('inf')
+
+    n_params = len(param_names)
+    dof = n_points - n_params
+    if dof > 0 and numpy.all(usable):
+        variance = 2.0 * cost / dof
+        normal = jac.T @ jac
+        try:
+            covariance = numpy.linalg.inv(normal) * variance
+        except numpy.linalg.LinAlgError:
+            covariance = None
+        if covariance is not None and numpy.isfinite(covariance).all():
+            variance_diagonal = numpy.diag(covariance)
+            # A negative diagonal variance means the covariance is not positive
+            # definite: the parameters are not individually identifiable.
+            if numpy.all(variance_diagonal >= 0):
+                errors = numpy.sqrt(variance_diagonal)
+                diagnostics['parameter_stderr'] = {
+                    name: float(error) for name, error in zip(param_names, errors)
+                }
+    return diagnostics
+
+
 def _model_selection_score(
     model,
     pressure: ArrayLike,
