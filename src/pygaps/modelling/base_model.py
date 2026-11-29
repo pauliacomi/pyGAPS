@@ -20,8 +20,7 @@ from pygaps.utilities.exceptions import ParameterError
 
 
 class IsothermBaseModel(abc.ABC):
-    """Base class for all isotherm models.
-    """
+    """Base class for all isotherm models."""
 
     #
     # Class specific

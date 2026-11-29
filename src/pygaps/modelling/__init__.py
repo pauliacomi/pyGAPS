@@ -240,7 +240,7 @@ def model_iso(
     residual_mode: str | None = None,
     selection_criterion: str = 'rmse',
     verbose: bool = False,
-) -> "ModelIsotherm":
+) -> IsothermBaseModel:
     """
     Fits a PointIsotherm with a model.
 
