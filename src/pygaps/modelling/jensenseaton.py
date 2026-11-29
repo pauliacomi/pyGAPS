@@ -161,6 +161,8 @@ class JensenSeaton(IsothermBaseModel):
         float
             Spreading pressure at specified pressure.
         """
+        if pressure == 0:
+            return 0.0
         return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
 
     def _log_loading(self, log_pressure):
