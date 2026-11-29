@@ -22,7 +22,7 @@ from pygaps.units.converter_mode import _PRESSURE_UNITS
 from pygaps.units.converter_mode import _VOLUME_UNITS
 from pygaps.utilities.exceptions import ParsingError
 
-_parser_version = "3.0"
+_parser_version = "3.1"
 
 
 def isotherm_to_json(isotherm, path=None, **args_to_json):
@@ -59,11 +59,8 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
         isotherm_data_dict = isotherm.data_raw.to_dict(orient='index')
 
         def process_data(value):
-            """Specifically mark only the desorption branch."""
-            if value.get('branch', 0) == 0:
-                del value['branch']
-            else:
-                value['branch'] = 'des'
+            """Persist the branch marker for every point."""
+            value['branch'] = int(value.get('branch', 0))
             return value
 
         iso_dict["isotherm_data"] = [process_data(v) for v in isotherm_data_dict.values()]
