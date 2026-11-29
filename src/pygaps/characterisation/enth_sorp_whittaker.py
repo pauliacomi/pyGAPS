@@ -161,6 +161,21 @@ def enthalpy_sorption_whittaker(
             optimization_params={'max_nfev': max_nfev},
         )
 
+    native_response_rmse = isotherm.model.fit_info.get('rmse')
+    loading_range = isotherm.model.loading_range[1] - isotherm.model.loading_range[0]
+    if (native_response_rmse is None or not np.isfinite(native_response_rmse)
+            or native_response_rmse < 0):
+        raise ParameterError(
+            "Whittaker uncertainty estimates require a finite nonnegative native-response RMSE; "
+            "refit the model to the observed data."
+        )
+    if not np.isfinite(loading_range) or loading_range <= 0:
+        raise ParameterError(
+            "Whittaker uncertainty estimates require a finite positive fitted loading range."
+        )
+    # The uncertainty multiplier must be dimensionless, independent of the fitting objective.
+    normalized_rmse = native_response_rmse / loading_range
+
     if loading is None:
         loading = np.linspace(isotherm.model.loading_range[0], isotherm.model.loading_range[1], 100)
 
@@ -180,7 +195,7 @@ def enthalpy_sorption_whittaker(
         T,
     )
 
-    stderr = stderr_estimate(len(isotherm.model.params), isotherm.model.rmse, enthalpy)
+    stderr = stderr_estimate(len(isotherm.model.params), normalized_rmse, enthalpy)
 
     if verbose:
         from pygaps.graphing.calc_graphs import isosteric_enthalpy_plot
@@ -333,8 +348,8 @@ def stderr_estimate(
     r"""
     Estimate the standard error of the isosteric enthalpy of adsorption calculation.
 
-    The estimate is based on the RMSE of the model fitting and the number of terms
-    in the model.
+    The estimate uses prediction RMSE divided by the fitted loading range and
+    the number of terms in the model, independently of the fitting residual mode.
 
     .. math::
 
@@ -347,7 +362,7 @@ def stderr_estimate(
     n_terms: int,
         Number of terms in the model used to fit the isotherm
     rmse: float,
-        root mean square error of model fit
+        Dimensionless prediction RMSE normalized by the fitted loading range.
     enthalpy: list[float],
         Isosteric enthalpy of adsorption
 

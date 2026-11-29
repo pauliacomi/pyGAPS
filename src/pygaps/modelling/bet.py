@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _fit_pressure_bounds
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -22,18 +23,18 @@ class BET(IsothermBaseModel):
     that incremental layers are formed. The conditions imagined by
     the BET model are:
 
-    * The adsorption sites are equivalent, and therefore the surface is heterogeneous
+    * The adsorption sites are equivalent, and therefore the surface is homogeneous
     * There are no lateral interactions between adsorbed molecules
     * The adsorption occurs in layers, with adsorbed molecules acting as
       adsorption sites for new molecules
     * The adsorption energy of a molecule on the second and higher layers equals
-      the condensation energy of the adsorbent :math:`E_L`.
+      the condensation energy of the adsorbate :math:`E_L`.
 
     A particular surface percentage :math:`\theta_x` is occupied with x layers.
     For each layer at equilibrium, the adsorption and desorption rates must be
     equal. We can then apply the Langmuir theory for each layer. It is assumed
     that the adsorption energy of a molecule on the second and higher layers is
-    just the condensation energy of the adsorbent :math:`E_{i>1} = E_L`.
+    just the condensation energy of the adsorbate :math:`E_{i>1} = E_L`.
 
     .. math::
 
@@ -51,9 +52,9 @@ class BET(IsothermBaseModel):
 
     .. math::
 
-        \theta_1 &= y \theta_0 \quad where \quad y = \frac{k_{a_1}}{k_{d_1}} p \exp{(-\frac{E_1}{R_gT})}
+        \theta_1 &= y \theta_0 \quad where \quad y = \frac{k_{a_1}}{k_{d_1}} p \exp{(\frac{E_1}{R_gT})}
 
-        \theta_2 &= x \theta_1 \quad where \quad x = \frac{p}{g} \exp{(-\frac{E_L}{R_gT})}
+        \theta_2 &= x \theta_1 \quad where \quad x = \frac{p}{g} \exp{(\frac{E_L}{R_gT})}
 
         \theta_3 &= x \theta_2 = x^2 \theta_1
 
@@ -61,37 +62,37 @@ class BET(IsothermBaseModel):
 
         \theta_i &= x^{i-1} \theta_1 = y x^{i-1} \theta_0
 
-    A constant C may be defined such that
+    A dimensionless layer-energy constant :math:`c` may be defined such that
 
     .. math::
 
-        C = \frac{y}{x} = \frac{k_{a_1}}{k_{d_1}} g \exp{(\frac{E_1 - E_L}{R_gT})}
+        c = \frac{y}{x} = \frac{k_{a_1}}{k_{d_1}} g \exp{(\frac{E_1 - E_L}{R_gT})}
 
-        \theta_i = C x^i \theta_0
+        \theta_i = c x^i \theta_0
 
     For all the layers, the equations can be summed:
 
     .. math::
 
-        \frac{n}{n_m} = \sum_{i=1}^{\infty} i \theta^i = C \sum_{i=1}^{\infty} i x^i \theta_0
+        \frac{n}{n_m} = \sum_{i=1}^{\infty} i \theta_i = c \theta_0 \sum_{i=1}^{\infty} i x^i
 
     Since
 
     .. math::
 
-        \theta_0 = 1 - \sum_{1}^{\infty} \theta_i
+        \theta_0 = 1 - \sum_{i=1}^{\infty} \theta_i
 
         \sum_{i=1}^{\infty} i x^i = \frac{x}{(1-x)^2}
 
-    Then we obtain the BET equation
+    With :math:`x = Np` and :math:`C = cN`, we obtain the implemented equation:
 
     .. math::
 
-        n(p) = \frac{n}{n_m} = n_m\frac{C p}{(1-N p)(1-N p+ C p)}
+        n(p) = n_m\frac{C p}{(1-N p)(1-N p+ C p)}
 
-    The BET constant C is exponentially proportional to the
-    difference between the surface adsorption energy and the
-    intermolecular attraction, and can be seen to influence the knee
+    The dimensionless BET constant :math:`c = C/N` (for :math:`N > 0`) is
+    exponentially proportional to the difference between the surface adsorption
+    energy and the intermolecular attraction, and can be seen to influence the knee
     a BET-type isotherm has at low pressure, before statistical
     monolayer formation.
 
@@ -106,6 +107,9 @@ class BET(IsothermBaseModel):
     name = 'BET'
     formula = r"n(p) = n_m \frac{C p}{(1 - N p)(1 - N p + C p)}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 6
+    singularity_pressure_parameter = 'N'
     param_names = ("n_m", "C", "N")
     param_default_bounds = (
         (0, numpy.inf),
@@ -119,12 +123,12 @@ class BET(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the loading.
+        pressure : float or ndarray
+            Finite nonnegative pressure, strictly below ``1/N`` when ``N > 0``.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
         """
         nm = self.params['n_m']
@@ -153,14 +157,12 @@ class BET(IsothermBaseModel):
         N = self.params['N']
         C = self.params['C']
 
-        x = loading * N * (N - C)
-        y = loading * C - 2 * loading * N - nm * C
-        res = (-y - numpy.sqrt(y**2 - 4 * x * loading)) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        capacity = (nm if N == 0 else numpy.inf) if nm > 0 and C > 0 and N >= 0 else 0
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, n * N * (C - N), nm * C + n * (2 * N - C)),
+            capacity=capacity,
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -181,18 +183,22 @@ class BET(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the spreading pressure.
+        pressure : float or ndarray
+            Finite nonnegative pressure, strictly below ``1/N`` when ``N > 0``.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Notes
+        -----
+        Callers must supply physical pressures. ModelIsotherm validates inputs.
         """
         nm = self.params['n_m']
         N = self.params['N']
         C = self.params['C']
-        return nm * numpy.log((1.0 - N * pressure + C * pressure) / (1.0 - N * pressure))
+        return nm * numpy.log1p(C * pressure / (1.0 - N * pressure))
 
     def initial_guess(self, pressure, loading):
         """
@@ -212,5 +218,4 @@ class BET(IsothermBaseModel):
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
         guess = {"n_m": saturation_loading, "C": langmuir_k, "N": 0.01}
-        guess = self.initial_guess_bounds(guess)
-        return guess
+        return self.initial_guess_bounds(guess, _fit_pressure_bounds(self, pressure, notify=False))

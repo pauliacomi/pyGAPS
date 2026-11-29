@@ -1,7 +1,10 @@
 """Tests JSON parsing."""
 
+import json
+
 import pytest
 
+import pygaps
 import pygaps.parsing as pgp
 
 from .conftest import DATA_JSON
@@ -60,3 +63,38 @@ class TestJson:
     def test_json_nistisotherm(self, path):
         """Test the parsing of an isotherm from a NIST json."""
         pgp.isotherm_from_json(path, fmt='NIST')
+
+    @pytest.mark.parametrize(
+        'branch, pressure, loading',
+        [
+            ('ads', [3.0, 2.0, 1.0], [0.3, 0.2, 0.1]),
+            ('des', [1.0, 2.0, 3.0], [0.1, 0.2, 0.3]),
+            ([0, 0, 0, 1, 1], [1.0, 2.0, 3.0, 2.5, 1.5], [0.1, 0.2, 0.3, 0.25, 0.15]),
+        ],
+        ids=['adsorption-descending', 'desorption-ascending', 'mixed'],
+    )
+    def test_json_branch_round_trip(self, branch, pressure, loading):
+        """Explicit branch assignments must survive a JSON round trip (C10)."""
+        isotherm = pygaps.PointIsotherm(
+            pressure=pressure, loading=loading, branch=branch,
+            material='TEST', adsorbate='TA', temperature=100.0,
+        )
+        restored = pgp.isotherm_from_json(pgp.isotherm_to_json(isotherm))
+        assert restored.data_raw['branch'].tolist() == isotherm.data_raw['branch'].tolist()
+        assert restored.iso_id == isotherm.iso_id
+
+    def test_json_legacy_missing_branch_guesses(self):
+        """Legacy files without branch markers still load via the guesser."""
+        legacy = {
+            'file_version': '3.0',
+            'material': 'TEST',
+            'adsorbate': 'TA',
+            'temperature': 100.0,
+            'isotherm_data': [
+                {'pressure': 1.0, 'loading': 0.1},
+                {'pressure': 2.0, 'loading': 0.2},
+                {'pressure': 3.0, 'loading': 0.3},
+            ],
+        }
+        isotherm = pgp.isotherm_from_json(json.dumps(legacy))
+        assert isotherm.data_raw['branch'].tolist() == [0, 0, 0]

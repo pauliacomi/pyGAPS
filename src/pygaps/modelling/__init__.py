@@ -32,39 +32,11 @@ _MODELS = [
     "JensenSeaton",
     "FHVST",
     "WVST",
+    "Unilan",
+    "Sips",
+    "FowlerGuggenheim",
+    "DubininSerpinsky",
 ]
-
-# This list has all the models which will be used when attempting to
-# guess an isotherm model. They are the ones where the fitting
-# is fast enough to be acceptable
-_GUESS_MODELS = [
-    "Henry",
-    "Langmuir",
-    "DSLangmuir",
-    "DR",
-    "Freundlich",
-    "Quadratic",
-    "BET",
-    "TemkinApprox",
-    "Toth",
-    "JensenSeaton",
-]
-
-# This list has all the models which work with IAST.
-# This is required as some models (such as Freundlich)
-# are not physically consistent.
-_IAST_MODELS = [
-    "Henry",
-    "Langmuir",
-    "DSLangmuir",
-    "TSLangmuir",
-    "Quadratic",
-    "BET",
-    "TemkinApprox",
-    "Toth",
-    "JensenSeaton",
-]
-
 
 # This list has all the models which are consistent with the Whittaker method.
 # List may be updated as Whittaker theory is improved.
@@ -99,9 +71,30 @@ def is_model(model_name: str) -> bool:
     return model_name.lower() in map(str.lower, _MODELS)
 
 
+def _get_model_class(model_name: str) -> type[IsothermBaseModel]:
+    """Resolve a registered model class without initializing fitted parameters."""
+    if not is_model(model_name):
+        raise ParameterError(f"Model {model_name} not an option. Viable models are {_MODELS}")
+    index = [name.lower() for name in _MODELS].index(model_name.lower())
+    name = _MODELS[index]
+    module = importlib.import_module(f"pygaps.modelling.{name.lower()}")
+    return getattr(module, name)
+
+
+# Eligibility is scientific policy, not inferred from the presence of an integral.
+_IAST_MODELS = [name for name in _MODELS if _get_model_class(name).supports_iast]
+_GUESS_MODELS = [
+    name for _, name in sorted(
+        (model.guess_priority, model.name)
+        for model in map(_get_model_class, _MODELS)
+        if model.guess_priority is not None
+    )
+]
+
+
 def is_model_guess(model_name: str) -> bool:
     """
-    Check whether specified model is fast enough to guess the fit.
+    Check whether specified model belongs to the curated automatic-fit candidates.
 
     Parameters
     ----------
@@ -188,7 +181,7 @@ def is_model_toth_derivative(model_name: str) -> bool:
     return model_name.lower() in map(str.lower, _TOTH_DERIVATIVE_MODELS)
 
 
-def is_model_class(model):
+def is_model_class(model: object) -> t.TypeGuard[IsothermBaseModel]:
     """
     Check whether the input is derived from the base model.
 
@@ -206,7 +199,7 @@ def is_model_class(model):
     return isinstance(model, IsothermBaseModel)
 
 
-def get_isotherm_model(model_name: str, **params: dict):
+def get_isotherm_model(model_name: str, **params: dict) -> IsothermBaseModel:
     """
     Check whether specified model name exists and return an instance of that model class.
 
@@ -215,11 +208,12 @@ def get_isotherm_model(model_name: str, **params: dict):
     model_name : str
         The name of the requested model.
     params : dict
-        Parameters to instantiate the model with.
+        Parameters to instantiate the model with. Temperature-dependent models
+        accept ``temperature`` in Kelvin, outside the fitted ``parameters``.
 
     Returns
     -------
-    ModelIsotherm
+    IsothermBaseModel
         A specific model.
 
     Raises
@@ -227,15 +221,7 @@ def get_isotherm_model(model_name: str, **params: dict):
     ParameterError
         When the model does not exist
     """
-    if not is_model(model_name):
-        raise ParameterError(f"Model {model_name} not an option. Viable models are {_MODELS}")
-
-    model_name_lc = model_name.lower()
-    index = [m.lower() for m in _MODELS].index(model_name_lc)
-    pg_model_name = _MODELS[index]
-    module = importlib.import_module(f"pygaps.modelling.{pg_model_name.lower()}")
-    model = getattr(module, pg_model_name)
-    return model(**params)
+    return _get_model_class(model_name)(**params)
 
 
 def model_from_dict(model_dict: dict):
@@ -251,8 +237,10 @@ def model_iso(
     param_guess: dict = None,
     param_bounds: dict = None,
     optimization_params: dict = None,
+    residual_mode: str | None = None,
+    selection_criterion: str = 'rmse',
     verbose: bool = False,
-):
+) -> IsothermBaseModel:
     """
     Fits a PointIsotherm with a model.
 
@@ -266,7 +254,7 @@ def model_iso(
         The model to be used to describe the isotherm. Give a single model
         name (`"Langmuir"`) to fit it. Give a list of many model names to
         try them all and return the best fit (`[`Henry`, `Langmuir`]`).
-        Specify `"guess"` to try all available models.
+        Specify `"guess"` to try the curated automatic-fit candidates.
     param_guess : dict, optional
         Starting guess for model parameters in the data fitting routine.
         Partial guesses override automatic values. For model selection, each
@@ -279,6 +267,11 @@ def model_iso(
         Dictionary to be passed to the minimization function to use in fitting model to data.
         See `here
         <https://docs.scipy.org/doc/scipy/reference/optimize.html#module-scipy.optimize>`__.
+    residual_mode : {'absolute', 'relative', 'log'}, optional
+        Error definition in the native model response; preserves defaults if omitted.
+    selection_criterion : {'rmse', 'aicc', 'legacy'}, optional
+        Multiple-model ranking: common loading RMSE (default), loading-based AICc,
+        or the fit residual-mode RMSE. Does not change single-model fitting.
     verbose : bool
         Prints out extra information about steps taken.
     """
@@ -291,5 +284,7 @@ def model_iso(
         param_guess=param_guess,
         param_bounds=param_bounds,
         optimization_params=optimization_params,
+        residual_mode=residual_mode,
+        selection_criterion=selection_criterion,
         verbose=verbose,
     )

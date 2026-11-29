@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _fit_pressure_bounds
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -32,6 +33,7 @@ class GAB(IsothermBaseModel):
     name = 'GAB'
     formula = r"n(p) = n_m \frac{C K p}{(1 - K p)(1 - K p + K C p)}"
     calculates = 'loading'
+    singularity_pressure_parameter = 'K'
     param_names = ("n_m", "C", "K")
     param_default_bounds = (
         (0, numpy.inf),
@@ -45,12 +47,12 @@ class GAB(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the loading.
+        pressure : float or ndarray
+            Finite nonnegative pressure, strictly below ``1/K`` when ``K > 0``.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
         """
         nm = self.params['n_m']
@@ -62,7 +64,7 @@ class GAB(IsothermBaseModel):
         """
         Calculate pressure at specified loading.
 
-        For the BET model, an analytical inversion is possible.
+        For the GAB model, an analytical inversion is possible.
         See function code for implementation.
 
         Parameters
@@ -79,15 +81,11 @@ class GAB(IsothermBaseModel):
         C = self.params['C']
         K = self.params['K']
 
-        x = loading * (1 - C) * K**2
-        y = (loading * (C - 2) - nm * C) * K
-
-        res = (-y - numpy.sqrt(y**2 - 4 * x * loading)) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, n * (C - 1) * K**2, (nm * C + n * (2 - C)) * K),
+            capacity=numpy.inf if nm > 0 and C > 0 and K > 0 else 0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -108,18 +106,22 @@ class GAB(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the spreading pressure.
+        pressure : float or ndarray
+            Finite nonnegative pressure, strictly below ``1/K`` when ``K > 0``.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Notes
+        -----
+        Callers must supply physical pressures. ModelIsotherm validates inputs.
         """
         nm = self.params['n_m']
         C = self.params['C']
         Kp = self.params['K'] * pressure
-        return nm * numpy.log((1.0 - Kp + C * Kp) / (1.0 - Kp))
+        return nm * numpy.log1p(C * Kp / (1.0 - Kp))
 
     def initial_guess(self, pressure, loading):
         """
@@ -139,5 +141,4 @@ class GAB(IsothermBaseModel):
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
         guess = {"n_m": saturation_loading, "C": 10 * langmuir_k, "K": 0.01}
-        guess = self.initial_guess_bounds(guess)
-        return guess
+        return self.initial_guess_bounds(guess, _fit_pressure_bounds(self, pressure, notify=False))

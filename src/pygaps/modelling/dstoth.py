@@ -1,11 +1,11 @@
 """Double Site Toth isotherm model."""
 
 import numpy
-from scipy import integrate
-from scipy import optimize
 
+from pygaps.modelling._model_math import _multisite_pressure
+from pygaps.modelling._model_math import _site_loading
+from pygaps.modelling._model_math import _site_spreading_pressure
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
 
 
 class DSToth(IsothermBaseModel):
@@ -53,14 +53,15 @@ class DSToth(IsothermBaseModel):
     name = 'DSToth'
     formula = r"n(p) = n_{m_1}\frac{K_1 p}{\sqrt[t_1]{1+(K_1 p)^{t_1}}} + n_{m_2}\frac{K_2 p}{\sqrt[t_2]{1+(K_2 p)^{t_2}}}"
     calculates = 'loading'
+    supports_iast = True
     param_names = ("n_m1", "K1", "t1", "n_m2", "K2", "t2")
     param_default_bounds = (
         (0.0, numpy.inf),
         (0.0, numpy.inf),
+        (1e-6, numpy.inf),
         (0.0, numpy.inf),
         (0.0, numpy.inf),
-        (0.0, numpy.inf),
-        (0.0, numpy.inf),
+        (1e-6, numpy.inf),
     )
 
     def loading(self, pressure):
@@ -69,51 +70,50 @@ class DSToth(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Site coverages are evaluated in the log domain to avoid large powers.
         """
-        K1p = self.params["K1"] * pressure
-        K2p = self.params["K2"] * pressure
-        t1 = self.params['t1']
-        t2 = self.params['t2']
-        return ((self.params['n_m1'] * K1p) / (1.0 + (K1p) ** t1) ** (1 / t1)) + (
-            (self.params['n_m2'] * K2p) / (1.0 + (K2p) ** t2) ** (1 / t2)
+        return sum(
+            _site_loading(pressure, self.params[f'n_m{i}'], self.params[f'K{i}'], self.params[f't{i}'])
+            for i in (1, 2)
         )
 
     def pressure(self, loading):
         """
         Calculate pressure at specified loading.
 
-        For the DS Toth model, the pressure will
-        be computed numerically as no analytical inversion is possible.
+        Invert each loading independently with a bracketed root in log-pressure
+        coordinates, using stable log-coverages and a vacancy residual near
+        saturation. Only active sites contribute to capacity.
 
         Parameters
         ----------
-        loading : float
+        loading : float or ndarray
             The loading at which to calculate the pressure.
 
         Returns
         -------
-        float
-            Pressure at specified loading.
+        float or ndarray
+            Pressure at specified loading, preserving the input shape.
+
+        Notes
+        -----
+        Zero loading returns zero pressure; positive finite capacity returns
+        infinity. Invalid loadings or failed roots return NaN element-wise
+        with a logger warning.
         """
-
-        def fun(x):
-            return self.loading(x) - loading
-
-        opt_res = optimize.root(fun, numpy.zeros_like(loading), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {loading} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        return _multisite_pressure(
+            self, loading, [(self.params[f'n_m{i}'], self.params[f'K{i}'], self.params[f't{i}']) for i in (1, 2)],
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -124,22 +124,28 @@ class DSToth(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the DSToth model cannot be solved analytically
-        and must be calculated numerically.
+        The analytic expression is the sum of the two Toth site integrals,
+        evaluated with transformed hypergeometric functions and vacancy
+        expansions near saturation.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        return sum(
+            _site_spreading_pressure(
+                pressure, self.params[f'n_m{i}'], self.params[f'K{i}'], self.params[f't{i}'],
+            )
+            for i in (1, 2)
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.
@@ -210,9 +216,9 @@ class DSToth(IsothermBaseModel):
 
         guess = {
             "n_m1": 0.5 * saturation_loading,
-            "K1": 0.4 * langmuir_k,
+            "K1": (10 / 5.5) * langmuir_k,
             "n_m2": 0.5 * saturation_loading,
-            "K2": 0.6 * langmuir_k,
+            "K2": (1 / 5.5) * langmuir_k,
             "t1": 1,
             "t2": 1,
         }

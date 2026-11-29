@@ -13,6 +13,36 @@ from .conftest import DATA_JSON
 class TestCSV:
     """All testing of CSV interface"""
 
+    def test_csv_model_format_version(self, basic_modelisotherm, caplog):
+        text = pgp.isotherm_to_csv(basic_modelisotherm)
+        assert 'file_version,4.0\n' in text
+        assert '\nfit_info,' in text
+        assert '\nrmse,' not in text
+        restored = pgp.isotherm_from_csv(text)
+        assert restored.model.fit_info == basic_modelisotherm.model.fit_info
+
+        legacy = '\n'.join(line for line in text.splitlines() if not line.startswith('fit_info,'))
+        legacy = legacy.replace('file_version,4.0', 'file_version,3.0')
+        legacy = legacy.replace('pressure range,', 'rmse,0.125\npressure range,', 1)
+        caplog.clear()
+        restored = pgp.isotherm_from_csv(legacy)
+        assert restored.model.fit_info['rmse'] == 0.125
+        assert 'deprecated' in caplog.text
+        assert 'Strange things might happen' not in caplog.text
+        assert 'file_version,4.0\n' in pgp.isotherm_to_csv(restored)
+
+    @pytest.mark.parametrize('version', ['5.0', '4.1'])
+    def test_csv_future_version(self, version):
+        text = f'material,test\nadsorbate,test\ntemperature,303\nfile_version,{version}\n'
+        with pytest.raises(ParsingError, match='newer than supported'):
+            pgp.isotherm_from_csv(text)
+
+    @pytest.mark.parametrize('version', ['invalid', 'nan', 'inf'])
+    def test_csv_invalid_version(self, version):
+        text = f'material,test\nadsorbate,test\ntemperature,303\nfile_version,{version}\n'
+        with pytest.raises(ParsingError, match='Invalid CSV file version'):
+            pgp.isotherm_from_csv(text)
+
     def test_csv_isotherm_checks(self):
         """Sanity checks for the CSV parser."""
 

@@ -1,12 +1,11 @@
 """ChemiPhysisorption (CP) isotherm model."""
 
 import numpy
-from scipy import constants
-from scipy import integrate
-from scipy import optimize
 
+from pygaps.modelling._model_math import _multisite_pressure
+from pygaps.modelling._model_math import _site_loading
+from pygaps.modelling._model_math import _site_spreading_pressure
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
 
 
 class ChemiPhysisorption(IsothermBaseModel):
@@ -35,6 +34,16 @@ class ChemiPhysisorption(IsothermBaseModel):
     This was applied by the Petit group to CO_2 isotherms measured at
     temperatures in the range 288-393 K, and pressures up to 1 bar.
 
+    Warning
+    -------
+    At a single temperature, ``n_m2`` and ``Ea`` enter the model only through
+    the product ``n_m2 * exp(-Ea / (R T))``, so they are not individually
+    identifiable from one isotherm: different (``n_m2``, ``Ea``) pairs give
+    identical loading curves. Fitting one isotherm determines only their
+    product; individual values reflect the starting guess. Interpreting the
+    fitted ``Ea`` as a physical activation energy, or extrapolating to other
+    temperatures, requires simultaneous fitting at several temperatures.
+
     References
     ----------
     .. [#] Low, M-Y A.; Danaci, D.; Azzan, H.; Woodward, R. T.; Petit, C.
@@ -50,6 +59,7 @@ class ChemiPhysisorption(IsothermBaseModel):
         r"\left[n_{m_2}\frac{K_2 p}{1+K_2 p}\right] \exp\left(\frac{-E_a}{RT}\right)"
     )
     calculates = 'loading'
+    supports_iast = True
     param_names = (
         "n_m1",
         "K1",
@@ -61,16 +71,12 @@ class ChemiPhysisorption(IsothermBaseModel):
     param_default_bounds = (
         (0.0, numpy.inf),
         (0.0, numpy.inf),
-        (0.0, numpy.inf),
+        (1e-6, numpy.inf),
         (0.0, numpy.inf),
         (0.0, numpy.inf),
         (0.0, numpy.inf),
     )
-    rt = 1000
-
-    def __init_parameters__(self, params):
-        """Initialise model parameters from isotherm data."""
-        self.rt = constants.gas_constant * params['temperature']
+    requires_temperature = True
 
     def loading(self, pressure):
         """
@@ -78,51 +84,61 @@ class ChemiPhysisorption(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Site coverages are evaluated in the log domain to avoid large powers.
         """
-        K1p = self.params["K1"] * pressure
-        K2p = self.params["K2"] * pressure
-        t1 = self.params["t1"]
-        Ea = self.params["Ea"]
-        return (self.params['n_m1'] * K1p / (1.0 + (K1p) ** t1) ** (1 / t1)) + (
-            (self.params['n_m2'] * K2p / (1.0 + K2p)) * (numpy.exp(-Ea / self.rt))
+        gamma = numpy.exp(-self.params['Ea'] / self.rt)
+        return _site_loading(pressure, self.params['n_m1'], self.params['K1'], self.params['t1']) + _site_loading(
+            pressure, gamma * self.params['n_m2'], self.params['K2'], 1.0,
         )
 
     def pressure(self, loading):
         """
         Calculate pressure at specified loading.
 
-        For the ChemiPhysisorption model, the pressure will
-        be computed numerically as no analytical inversion is possible.
+        Invert each loading independently with a bracketed root in log-pressure
+        coordinates, using stable log-coverages and a vacancy residual near
+        saturation. Capacity includes the Arrhenius-weighted chemisorption
+        contribution and excludes inactive sites.
 
         Parameters
         ----------
-        loading : float
+        loading : float or ndarray
             The loading at which to calculate the pressure.
 
         Returns
         -------
-        float
-            Pressure at specified loading.
+        float or ndarray
+            Pressure at specified loading, preserving the input shape.
+
+        Raises
+        ------
+        ParameterError
+            If the model temperature has not been initialized.
+
+        Notes
+        -----
+        Zero loading returns zero pressure; positive finite capacity returns
+        infinity. Invalid loadings or failed roots return NaN element-wise
+        with a logger warning.
         """
-
-        def fun(x):
-            return self.loading(x) - loading
-
-        opt_res = optimize.root(fun, numpy.zeros_like(loading), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {loading} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        gamma = numpy.exp(-self.params['Ea'] / self.rt)
+        return _multisite_pressure(
+            self, loading,
+            [
+                (self.params['n_m1'], self.params['K1'], self.params['t1']),
+                (gamma * self.params['n_m2'], self.params['K2'], 1.0),
+            ],
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -133,22 +149,27 @@ class ChemiPhysisorption(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the ChemiPhysisorption model cannot be solved analytically
-        and must be calculated numerically.
+        The analytic expression combines a hypergeometric Toth site integral
+        with an Arrhenius-weighted logarithmic Langmuir site integral.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        gamma = numpy.exp(-self.params['Ea'] / self.rt)
+        return _site_spreading_pressure(
+            pressure, self.params['n_m1'], self.params['K1'], self.params['t1'],
+        ) + _site_spreading_pressure(
+            pressure, gamma * self.params['n_m2'], self.params['K2'], 1.0,
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.
@@ -219,14 +240,22 @@ class ChemiPhysisorption(IsothermBaseModel):
             Dictionary of initial guesses for the parameters.
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
+        activation_energy = self.rt * numpy.exp(1)
+        chemical_fraction = numpy.exp(-activation_energy / self.rt)
 
         guess = {
             "n_m1": 0.5 * saturation_loading,
-            "K1": 0.4 * langmuir_k,
-            "n_m2": 0.5 * saturation_loading,
-            "K2": 0.6 * langmuir_k,
+            "K1": (10 / 5.5) * langmuir_k,
+            "n_m2": 0.5 * saturation_loading / chemical_fraction,
+            "K2": (1 / 5.5) * langmuir_k,
             "t1": 1,
-            "Ea": self.rt * numpy.exp(1),
+            "Ea": activation_energy,
         }
         guess = self.initial_guess_bounds(guess)
         return guess
+
+    def initial_guess_candidates(self, pressure, loading):
+        """Try both affinity assignments because the two site equations differ."""
+        guess = self.initial_guess(pressure, loading)
+        swapped = dict(guess, K1=guess['K2'], K2=guess['K1'])
+        return [guess, self.initial_guess_bounds(swapped)]

@@ -116,3 +116,27 @@ Flory-Huggins Vacancy Solution Theory (FH-VST)
 
 .. automodule:: pygaps.modelling.fhvst
     :members:
+
+Unilan
+------
+
+.. automodule:: pygaps.modelling.unilan
+    :members:
+
+Sips (Langmuir-Freundlich)
+--------------------------
+
+.. automodule:: pygaps.modelling.sips
+    :members:
+
+Fowler-Guggenheim (single phase)
+--------------------------------
+
+.. automodule:: pygaps.modelling.fowlerguggenheim
+    :members:
+
+Dubinin-Serpinsky
+-----------------
+
+.. automodule:: pygaps.modelling.dubininserpinsky
+    :members:

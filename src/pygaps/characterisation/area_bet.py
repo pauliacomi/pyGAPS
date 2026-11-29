@@ -267,6 +267,7 @@ def area_BET_raw(data: dict):
           area, in m² per adsorbent basis.
         - ``bet_slope_stderr`` (float): standard error of ``bet_slope``.
         - ``bet_intercept_stderr`` (float): standard error of ``bet_intercept``.
+
         The regression standard errors and propagated area standard error are
         conditional on the selected pressure range and ordinary least squares
         assumptions. They do not include uncertainty in the isotherm,

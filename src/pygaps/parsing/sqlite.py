@@ -861,6 +861,8 @@ def isotherm_to_db(
     for key in iso_dict:
         # Deal with bools
         val = iso_dict[key]
+        if key == 'pressure_unit' and val is None and isotherm.pressure_mode.startswith('relative'):
+            continue
         if isinstance(val, bool):
             val = 'TRUE' if val else 'FALSE'
         cursor.execute(
@@ -882,6 +884,11 @@ def isotherm_to_db(
             sql_insert, {'iso_id': iso_id, 'type': 'pressure', 'dtype': 'float', 'data': json.dumps(isotherm.pressure().tolist())}
         )
         cursor.execute(sql_insert, {'iso_id': iso_id, 'type': 'loading', 'dtype': 'float', 'data': json.dumps(isotherm.loading().tolist())})
+        # Persist the branch marker so the assignment survives the round trip.
+        cursor.execute(
+            sql_insert,
+            {'iso_id': iso_id, 'type': 'branch', 'dtype': 'int', 'data': json.dumps(isotherm.data_raw['branch'].astype(int).tolist())},
+        )
         # Update or insert other fields:
         for key in isotherm.other_keys:
             dtype = find_SQL_python_type(isotherm.other_data(key)[0])

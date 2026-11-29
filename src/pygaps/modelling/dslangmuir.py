@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -42,6 +43,8 @@ class DSLangmuir(IsothermBaseModel):
     name = 'DSLangmuir'
     formula = r"n(p) = n_{m_1}\frac{K_1 p}{1+K_1 p} +  n_{m_2}\frac{K_2 p}{1+K_2 p}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 2
     param_names = ("n_m1", "K1", "n_m2", "K2")
     param_default_bounds = (
         (0.0, numpy.inf),
@@ -56,17 +59,23 @@ class DSLangmuir(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Site coverages are evaluated in the log domain to avoid overflowing
+        affinity-pressure products.
         """
-        k1p = self.params["K1"] * pressure
-        k2p = self.params["K2"] * pressure
-        return self.params["n_m1"] * k1p / (1.0 + k1p) + self.params["n_m2"] * k2p / (1.0 + k2p)
+        return sum(
+            _site_loading(pressure, self.params[f'n_m{i}'], self.params[f'K{i}'], 1.0)
+            for i in (1, 2)
+        )
 
     def pressure(self, loading):
         """
@@ -90,15 +99,12 @@ class DSLangmuir(IsothermBaseModel):
         nm2 = self.params['n_m2']
         K2 = self.params['K2']
 
-        x = (nm1 + nm2 - loading) * K1 * K2
-        y = nm1 * K1 + nm2 * K2 - loading * (K1 + K2)
-
-        res = (-y + numpy.sqrt(y**2 - 4 * x * (-loading))) / (2 * x)
-
-        if numpy.isnan(res).any():
-            res = numpy.nan_to_num(res)
-
-        return res
+        capacity = (nm1 if K1 > 0 else 0) + (nm2 if K2 > 0 else 0)
+        return self._pressure_from_loading(
+            loading,
+            lambda n: self._positive_quadratic_root(n, (nm1 + nm2 - n) * K1 * K2, nm1 * K1 + nm2 * K2 - n * (K1 + K2)),
+            capacity=capacity,
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.
@@ -190,6 +196,9 @@ class DSLangmuir(IsothermBaseModel):
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
 
-        guess = {"n_m1": 0.5 * saturation_loading, "K1": 0.4 * langmuir_k, "n_m2": 0.5 * saturation_loading, "K2": 0.6 * langmuir_k}
+        guess = {
+            "n_m1": 0.5 * saturation_loading, "K1": (10 / 5.5) * langmuir_k,
+            "n_m2": 0.5 * saturation_loading, "K2": (1 / 5.5) * langmuir_k,
+        }
         guess = self.initial_guess_bounds(guess)
         return guess

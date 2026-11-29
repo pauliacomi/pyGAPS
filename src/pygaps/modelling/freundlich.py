@@ -49,10 +49,11 @@ class Freundlich(IsothermBaseModel):
     name = 'Freundlich'
     formula = r"n(p) = K p^{ 1/m }"
     calculates = 'loading'
+    guess_priority = 4
     param_names = ("K", "m")
     param_default_bounds = (
         (0, numpy.inf),
-        (0, numpy.inf),
+        (1e-6, numpy.inf),
     )
 
     def loading(self, pressure):
@@ -92,7 +93,9 @@ class Freundlich(IsothermBaseModel):
             Pressure at specified loading.
 
         """
-        return (loading / self.params['K']) ** self.params['m']
+        K = self.params['K']
+        m = self.params['m']
+        return self._pressure_from_loading(loading, lambda n: (n / K) ** m, capacity=numpy.inf if K > 0 and m > 0 else 0)
 
     def spreading_pressure(self, pressure):
         r"""
@@ -147,15 +150,17 @@ class Freundlich(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the Toth correction.
 
         Returns
         -------
-        float
-            The Toth correction, :math:`\Psi`.
+        float or ndarray
+            The Toth correction, :math:`\Psi`. Equal to :math:`m - 1` with
+            the shape of the input pressure.
         """
-        return self.params["m"] - 1
+        correction = numpy.full_like(numpy.asarray(pressure, dtype=float), self.params["m"] - 1)
+        return correction.item() if correction.ndim == 0 else correction
 
     def initial_guess(self, pressure, loading):
         """

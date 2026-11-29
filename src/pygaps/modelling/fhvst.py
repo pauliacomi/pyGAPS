@@ -1,10 +1,8 @@
 """Flory-Huggins-VST isotherm model."""
 
 import numpy
-from scipy import optimize
 
 from pygaps.modelling.base_model import IsothermBaseModel
-from pygaps.utilities.exceptions import CalculationError
 
 
 class FHVST(IsothermBaseModel):
@@ -45,7 +43,7 @@ class FHVST(IsothermBaseModel):
 
     .. math::
 
-        p = \frac{n_{ads}}{K_H} \frac{\theta}{1-\theta} f(\theta)
+        p = \frac{n_m}{K_H} \frac{\theta}{1-\theta} f(\theta)
 
     The general VST equation requires an expression for the activity coefficients.
     Cochran [#]_ developed a simpler, three
@@ -54,10 +52,11 @@ class FHVST(IsothermBaseModel):
 
     .. math::
 
-        p = \bigg( \frac{n_{ads}}{K_H} \frac{\theta}{1-\theta} \bigg)
+        p = \bigg( \frac{n_m}{K_H} \frac{\theta}{1-\theta} \bigg)
             \exp{\frac{\alpha^2_{1v}\theta}{1+\alpha_{1v}\theta}}
 
-    with
+    Here :math:`\theta = n/n_m`, :math:`K_H` is stored as the parameter ``K``,
+    and
 
     .. math::
 
@@ -82,39 +81,46 @@ class FHVST(IsothermBaseModel):
     param_default_bounds = (
         (0, numpy.inf),
         (0, numpy.inf),
-        (-numpy.inf, numpy.inf),
+        (-1 + 1e-6, numpy.inf),
     )
 
     def loading(self, pressure):
         """
         Calculate loading at specified pressure.
 
-        Careful!
-        For the FH-VST model, the loading has to
-        be computed numerically.
+        Invert each pressure independently with a bracketed root in
+        logit-coverage coordinates, using a log-pressure residual to avoid
+        exponential overflow.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
-            Loading at specified pressure.
+        float or ndarray
+            Loading at specified pressure, preserving the input shape.
+
+        Notes
+        -----
+        Zero pressure returns zero loading. Negative or non-finite pressures
+        and failed roots return NaN element-wise with a logger warning.
+        Very high finite pressures can round the result to ``n_m``.
         """
+        capacity = self.params['n_m']
 
-        def fun(x):
-            return self.pressure(x) - pressure
+        def calculate(values):
+            log_capacity = numpy.log(capacity)
+            roots = self._bracketed_root(
+                lambda coordinate, target: self._log_pressure(coordinate) - target,
+                numpy.log(values),
+                numpy.log(numpy.nextafter(0.0, 1.0)) - log_capacity,
+                numpy.finfo(float).max,
+            )
+            return numpy.minimum(capacity, numpy.exp(log_capacity - numpy.logaddexp(0.0, -roots)))
 
-        opt_res = optimize.root(fun, numpy.zeros_like(pressure), method='hybr')
-
-        if not opt_res.success:
-            raise CalculationError(f"Root finding for value {pressure} failed.")
-
-        if opt_res.x.size == 1:
-            return opt_res.x.item()
-        return opt_res.x
+        return self._inverse_values(pressure, calculate, numpy.inf, capacity, 'loading')
 
     def pressure(self, loading):
         """
@@ -147,22 +153,71 @@ class FHVST(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the FH-VST model cannot be solved analytically
-        and must be calculated numerically. This calculation is not implemented.
+        The analytic expression uses :math:`\theta = n(p)/n_m`, obtained
+        from the existing numerical loading inverse:
+
+        .. math::
+
+            \pi(p) = n_m\left[-\ln(1-\theta) + \ln(1+\alpha_{1v}\theta)
+                     - \frac{\alpha_{1v}\theta}{1+\alpha_{1v}\theta}\right].
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
-        Raises
-        ------
-        NotImplementedError
-            Numerical spreading-pressure integration is not implemented.
+        Returns
+        -------
+        float or ndarray
+            Spreading pressure, preserving shape and the loading inverse's
+            element-wise NaN policy. The pressure equation recovers log vacancy
+            near saturation, even when loading rounds to capacity.
         """
-        raise NotImplementedError
+        nm, K, a = (self.params[key] for key in ('n_m', 'K', 'a1v'))
+        pressure = numpy.asarray(pressure, dtype=float)
+        loading = self.loading(pressure)
+        if nm == 0:
+            return loading
+        cov = numpy.asarray(loading) / nm
+        log_vacancy = numpy.full_like(cov, numpy.nan)
+        low = cov <= 0.5
+        log_vacancy[low] = -numpy.log1p(-cov[low])
+        high = numpy.isfinite(cov) & ~low
+        log_vacancy[high] = (
+            numpy.log(pressure[high]) + numpy.log(K) - numpy.log(nm)
+            - numpy.log(cov[high]) - a * a * cov[high] / (1 + a * cov[high])
+        )
+        interaction = a * cov
+        correction = numpy.asarray(numpy.log1p(interaction) - interaction / (1 + interaction))
+        small = numpy.abs(interaction) < 1e-4
+        x = interaction[small]
+        # The two interaction terms cancel to first order.
+        correction[small] = x * x * (0.5 + x * (-2 / 3 + x * (3 / 4 - 4 * x / 5)))
+        result = nm * (log_vacancy + correction)
+        return result.item() if result.ndim == 0 else result
+
+    def _log_pressure(self, logit):
+        """Evaluate log-pressure without exponentiating the activity term.
+
+        Parameters
+        ----------
+        logit : float or ndarray
+            Natural logarithm of coverage divided by vacancy fraction.
+
+        Returns
+        -------
+        float or ndarray
+            Natural logarithm of pressure.
+        """
+        coverage = numpy.exp(-numpy.logaddexp(0.0, -logit))
+        vacancy = numpy.exp(-numpy.logaddexp(0.0, logit))
+        a = self.params['a1v']
+        return (
+            numpy.log(self.params['n_m']) - numpy.log(self.params['K']) + logit
+            + a * a * coverage / (vacancy + (1 + a) * coverage)
+        )
 
     def initial_guess(self, pressure, loading):
         """
@@ -184,3 +239,8 @@ class FHVST(IsothermBaseModel):
         guess = {"n_m": saturation_loading, "K": langmuir_k, "a1v": 0}
         guess = self.initial_guess_bounds(guess)
         return guess
+
+    def initial_guess_candidates(self, pressure, loading):
+        """Avoid zero interaction sensitivity and explore both interaction signs."""
+        guess = self.initial_guess(pressure, loading)
+        return [self.initial_guess_bounds(dict(guess, a1v=value)) for value in (1.0, -0.5)]

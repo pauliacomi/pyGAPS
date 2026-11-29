@@ -10,6 +10,7 @@ and is used to check for any deprecations.
 """
 
 import ast
+import json
 import math
 import os
 import pathlib
@@ -265,8 +266,8 @@ def isotherm_to_xl(isotherm, path):
         # Generate the headings (i know it's a lame way to do it)
         write(model_row + 1, 0, 'Model name')
         write(model_row + 1, 1, isotherm.model.name)
-        write(model_row + 2, 0, 'RMSE')
-        write(model_row + 2, 1, isotherm.model.rmse)
+        write(model_row + 2, 0, 'fit_info')
+        write(model_row + 2, 1, json.dumps(isotherm.model.fit_info))
         write(model_row + 3, 0, 'Pressure range')
         write(model_row + 3, 1, f'({isotherm.model.pressure_range[0]}, {isotherm.model.pressure_range[1]})')
         write(model_row + 4, 0, 'Loading range')
@@ -443,11 +444,14 @@ def isotherm_from_xl(path, **isotherm_parameters):
         isotype = 2
         model = {
             "name": sht.value(type_row + 1, 1),
-            "rmse": sht.value(type_row + 2, 1),
             "pressure_range": ast.literal_eval(sht.value(type_row + 3, 1)),
             "loading_range": ast.literal_eval(sht.value(type_row + 4, 1)),
             "parameters": {},
         }
+        if sht.value(type_row + 2, 0) == 'fit_info':
+            model['fit_info'] = json.loads(sht.value(type_row + 2, 1))
+        else:
+            model['rmse'] = sht.value(type_row + 2, 1)
 
         final_row = type_row + 6
 
@@ -455,7 +459,10 @@ def isotherm_from_xl(path, **isotherm_parameters):
             point = sht.value(final_row, 0)
             if empty(point):
                 break
-            model["parameters"][point] = sht.value(final_row, 1)
+            if point == 'fit_info':
+                model['fit_info'] = json.loads(sht.value(final_row, 1))
+            else:
+                model["parameters"][point] = sht.value(final_row, 1)
             final_row += 1
 
     # read the secondary isotherm parameters

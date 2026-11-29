@@ -260,3 +260,23 @@ class TestDatabase:
 
         # Convenience function test
         basic_modelisotherm.to_db(db_file)
+
+    def test_pointisotherm_branch_round_trip(self, db_file):
+        """Explicit branch assignments must survive a database round trip (C10)."""
+        cases = [
+            ('ads', [3.0, 2.0, 1.0], [0.3, 0.2, 0.1]),
+            ('des', [1.0, 2.0, 3.0], [0.1, 0.2, 0.3]),
+            ([0, 0, 0, 1, 1], [1.0, 2.0, 3.0, 2.5, 1.5], [0.1, 0.2, 0.3, 0.25, 0.15]),
+        ]
+        for branch, pressure, loading in cases:
+            isotherm = pygaps.PointIsotherm(
+                pressure=pressure, loading=loading, branch=branch,
+                material='TEST', adsorbate='TA', temperature=100.0,
+            )
+            pgsql.isotherm_to_db(isotherm, db_path=db_file)
+            restored = next(
+                iso for iso in pgsql.isotherms_from_db(db_path=db_file, verbose=False)
+                if iso.pressure().tolist() == pressure
+            )
+            assert restored.data_raw['branch'].tolist() == isotherm.data_raw['branch'].tolist()
+            pgsql.isotherm_delete_db(isotherm, db_path=db_file)

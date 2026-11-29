@@ -1,8 +1,7 @@
 """Dubinin-Astakov isotherm model."""
 
 import numpy
-from scipy import constants
-from scipy import integrate
+from scipy import special
 
 from pygaps.modelling.base_model import IsothermBaseModel
 
@@ -13,7 +12,7 @@ class DA(IsothermBaseModel):
 
     .. math::
 
-        n(p) = n_t \exp\Big[-\Big(\frac{-RT\ln(p/p_0)}{\varepsilon}\Big)^{m}\Big]
+        n(p) = n_m \exp\Big[-\Big(\frac{-RT\ln(p/p_0)}{\varepsilon}\Big)^{m}\Big]
 
     The pressure passed should be in a relative basis.
 
@@ -32,11 +31,11 @@ class DA(IsothermBaseModel):
 
     There are three parameters which define the model:
 
-    * The total amount adsorbed (`n_t`), analogous to the monolayer capacity in
-      the Langmuir model.
+    * The limiting loading (`n_m`) at saturation pressure, analogous to the
+      monolayer capacity in the Langmuir model.
     * A potential energy term `e`.
-    * A power term, `m`, which can vary between 1 and 3. The DA model becomes
-      the DR model when m=2.
+    * A power term, `m`, with default fitting bounds from 1 to 6. The DA model
+      becomes the DR model when m=2.
 
     It describes adsorption in a single uniform type of pores. To note
     that the model does not reduce to Henry's law at low pressure
@@ -51,19 +50,21 @@ class DA(IsothermBaseModel):
 
     # Model parameters
     name = 'DA'
-    formula = r"n(p) = n_t \exp[-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{m}]"
+    formula = r"n(p) = n_m \exp[-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{m}]"
     calculates = 'loading'
     param_names = ("n_m", "e", "m")
     param_default_bounds = (
         (0, numpy.inf),
-        (0, numpy.inf),
-        (1, 3),
+        (1e-6, numpy.inf),
+        (1, 6),
     )
-    minus_rt = -1000  # initial value for guess
+    requires_temperature = True
+    requires_relative_pressure = True
 
-    def __init_parameters__(self, params):
-        """Initialize model parameters from isotherm data."""
-        self.minus_rt = -constants.gas_constant * params['temperature']
+    @property
+    def minus_rt(self):
+        """Return -RT from the model's Kelvin temperature."""
+        return -self.rt
 
     def loading(self, pressure):
         """
@@ -71,18 +72,23 @@ class DA(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the loading.
+        pressure : float or ndarray
+            Normalized relative pressure, between zero and one inclusive.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Zero pressure returns zero loading.
         """
         nm = self.params['n_m']
         e = self.params['e']
         m = self.params['m']
-        return nm * numpy.exp(-((self.minus_rt * numpy.log(pressure) / e) ** m))
+        with numpy.errstate(divide='ignore'):
+            return nm * numpy.exp(-((self.minus_rt * numpy.log(pressure) / e) ** m))
 
     def pressure(self, loading):
         r"""
@@ -108,7 +114,12 @@ class DA(IsothermBaseModel):
         nm = self.params['n_m']
         e = self.params['e']
         m = self.params['m']
-        return numpy.exp(e / self.minus_rt * numpy.power(-numpy.log(loading / nm), 1 / m))
+        return self._pressure_from_loading(
+            loading,
+            lambda n: numpy.exp(e / self.minus_rt * numpy.power(-numpy.log(n / nm), 1 / m)),
+            capacity=nm if e > 0 and m > 0 and self.minus_rt < 0 else 0,
+            saturation_pressure=1.0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -119,22 +130,38 @@ class DA(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the DA model cannot be solved analytically
-        and must be calculated numerically.
+        The analytic expression uses the upper incomplete gamma function:
+
+        .. math::
+
+            \pi(x) = \frac{n_m a}{m}
+                     \Gamma\left(\frac{1}{m},(-\ln x/a)^m\right),
+            \qquad a = \frac{\varepsilon}{RT},\quad x = p/p_0.
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the spreading pressure.
+        pressure : float or ndarray
+            Normalized relative pressure, between zero and one inclusive.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Notes
+        -----
+        Callers must supply physical pressures. ModelIsotherm validates inputs.
+        Zero pressure returns zero spreading pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        a = self.params['e'] / self.rt
+        m = self.params['m']
+        with numpy.errstate(divide='ignore'):
+            argument = (-numpy.log(pressure) / a)**m
+        return self.params['n_m'] * a * special.gamma(1 / m) / m * special.gammaincc(
+            1 / m, argument,
+        )
 
     def initial_guess(self, pressure, loading):
         """
@@ -153,6 +180,6 @@ class DA(IsothermBaseModel):
             Dictionary of initial guesses for the parameters.
         """
         saturation_loading, langmuir_k = super().initial_guess(pressure, loading)
-        guess = {"n_m": saturation_loading, "e": -self.minus_rt, "m": 1}
+        guess = {"n_m": saturation_loading, "e": -self.minus_rt, "m": 2}
         guess = self.initial_guess_bounds(guess)
         return guess

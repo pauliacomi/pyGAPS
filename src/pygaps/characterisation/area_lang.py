@@ -275,6 +275,7 @@ def area_langmuir_raw(data: dict):
           points in the selected pressure range.
         - ``loading_rmse`` (float): root-mean-square loading residual.
         - ``r_squared`` (float): coefficient of determination in loading space.
+
         A warning is emitted if the Langmuir constant, monolayer loading, or
         area is not positive and finite; the estimate is still returned.
 

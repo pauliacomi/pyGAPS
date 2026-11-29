@@ -1,8 +1,9 @@
 """Toth isotherm model."""
 
 import numpy
-from scipy import integrate
 
+from pygaps.modelling._model_math import _site_loading
+from pygaps.modelling._model_math import _site_spreading_pressure
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -16,13 +17,17 @@ class Toth(IsothermBaseModel):
 
     Notes
     -----
-    The Toth model is an empirical modification to the Langmuir equation.
+    The Toth model [#]_ is an empirical modification to the Langmuir equation.
     The parameter :math:`t` is a measure of the system heterogeneity.
 
     Thanks to this additional parameter, the Toth equation can accurately describe a
-    large number of adsorbent/adsorbate systems and is such as
+    large number of adsorbent/adsorbate systems, such as
     hydrocarbons, carbon oxides, hydrogen sulphide and alcohols on
     activated carbons and zeolites.
+
+    References
+    ----------
+    .. [#] J. Toth, Acta Chimica Academiae Scientiarum Hungaricae 69, 311 (1971).
 
     """
 
@@ -30,11 +35,13 @@ class Toth(IsothermBaseModel):
     name = 'Toth'
     formula = r"n(p) = n_m \frac{K p}{\sqrt[t]{1 + (K p)^t}}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 8
     param_names = ("n_m", "K", "t")
     param_default_bounds = (
         (0, numpy.inf),
         (0, numpy.inf),
-        (0, numpy.inf),
+        (1e-6, numpy.inf),
     )
 
     def loading(self, pressure):
@@ -43,18 +50,19 @@ class Toth(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Coverage is evaluated in the log domain to avoid large powers.
         """
-        n_m = self.params["n_m"]
-        Kp = self.params["K"] * pressure
-        t = self.params["t"]
-        return n_m * Kp / (1.0 + (Kp) ** t) ** (1 / t)
+        return _site_loading(pressure, self.params['n_m'], self.params['K'], self.params['t'])
 
     def pressure(self, loading):
         r"""
@@ -65,7 +73,7 @@ class Toth(IsothermBaseModel):
 
         .. math::
 
-            p = \frac{n/(n_m K)}{\sqrt[t]{1-(n/n_m)^t)}}
+            p = \frac{n/(n_m K)}{\sqrt[t]{1-(n/n_m)^t}}
 
         Parameters
         ----------
@@ -80,7 +88,11 @@ class Toth(IsothermBaseModel):
         n_m = self.params["n_m"]
         K = self.params["K"]
         t = self.params["t"]
-        return (loading / (n_m * K)) / (1 - (loading / n_m) ** t) ** (1 / t)
+        return self._pressure_from_loading(
+            loading,
+            lambda n: (n / (n_m * K)) / (-numpy.expm1(t * numpy.log(n / n_m))) ** (1 / t),
+            capacity=n_m if K > 0 and t > 0 else 0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -91,22 +103,35 @@ class Toth(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the Toth model cannot be solved analytically
-        and must be calculated numerically.
+        The analytic Toth integral is
+
+        .. math::
+
+            \pi(p) = n_m Kp\,{}_2F_1(1/t,1/t;1+1/t;-(Kp)^t).
+
+        A transformed hypergeometric function and a vacancy expansion near
+        saturation avoid large powers and loss of precision.
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the spreading pressure.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Raises
+        ------
+        CalculationError
+            If the special-function evaluation fails.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        return _site_spreading_pressure(
+            pressure, self.params['n_m'], self.params['K'], self.params['t'],
+        )
 
     def toth_correction(self, pressure):
         r"""Calculate the Toth correction to the Polanyi adsorption potential.

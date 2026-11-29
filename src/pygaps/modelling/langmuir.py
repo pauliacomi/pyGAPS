@@ -2,6 +2,7 @@
 
 import numpy
 
+from pygaps.modelling._model_math import _site_loading
 from pygaps.modelling.base_model import IsothermBaseModel
 
 
@@ -64,10 +65,9 @@ class Langmuir(IsothermBaseModel):
 
     Here, :math:`n_m` is the moles adsorbed at the completion of the
     monolayer, and therefore the maximum possible loading.
-    The Langmuir constant is the product of the individual desorption
-    and adsorption constants :math:`k_a` and :math:`k_d` and exponentially
-    related to the energy of adsorption
-    :math:`\exp{(-\frac{E}{RT})}`.
+    With the rate convention above, the Langmuir constant is
+    :math:`K = (k_a/k_d)\exp(E_{ads}/(R_g T))`: the ratio of the adsorption
+    and desorption rate constants multiplied by the adsorption-energy factor.
 
     References
     ----------
@@ -79,6 +79,8 @@ class Langmuir(IsothermBaseModel):
     name = 'Langmuir'
     formula = r"n(p) = n_m\frac{K p}{1 + K p}"
     calculates = 'loading'
+    supports_iast = True
+    guess_priority = 1
     param_names = ("K", "n_m")
     param_default_bounds = (
         (0.0, numpy.inf),
@@ -91,16 +93,20 @@ class Langmuir(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
+        pressure : float or ndarray
             The pressure at which to calculate the loading.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Coverage is evaluated in the log domain to avoid overflowing
+        affinity-pressure products.
         """
-        kp = self.params["K"] * pressure
-        return self.params["n_m"] * kp / (1.0 + kp)
+        return _site_loading(pressure, self.params['n_m'], self.params['K'], 1.0)
 
     def pressure(self, loading):
         r"""
@@ -123,7 +129,9 @@ class Langmuir(IsothermBaseModel):
         float
             Pressure at specified loading.
         """
-        return loading / (self.params["K"] * (self.params["n_m"] - loading))
+        K = self.params["K"]
+        nm = self.params["n_m"]
+        return self._pressure_from_loading(loading, lambda n: n / (K * (nm - n)), capacity=nm if K > 0 else 0)
 
     def spreading_pressure(self, pressure):
         r"""

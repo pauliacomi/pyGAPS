@@ -1,14 +1,19 @@
 """Scientific reference values and deterministic model-fitting cases.
 
-MODEL_DATA preserves the historical equation checks and initial guesses at
+MODEL_DATA preserves historical equation checks and records automatic guesses at
 pressure=1, loading=1. FIT_DOMAINS and FIT_PARAMETER_OVERRIDES describe separate
 synthetic optimization checks.
 """
 
+from scipy.constants import gas_constant
+
+# Preserve historical RT=1000 reference values with an explicit Kelvin context.
+MODEL_CONTEXT = {name: {'temperature': 1000 / gas_constant} for name in ('DR', 'DA', 'ChemiPhysisorption')}
+
 MODEL_DATA = {
     'Henry': {
         'initial_guess': {
-            'K': 11,
+            'K': 1,
         },
         'test_parameters': {
             'K': 2,
@@ -21,7 +26,7 @@ MODEL_DATA = {
     },
     'Langmuir': {
         'initial_guess': {
-            'K': 10,
+            'K': 1 / 1.1,
             'n_m': 1.1,
         },
         'test_parameters': {
@@ -36,9 +41,9 @@ MODEL_DATA = {
     },
     'DSLangmuir': {
         'initial_guess': {
-            'K1': 4,
+            'K1': 10 / (5.5 * 1.1),
             'n_m1': 0.55,
-            'K2': 6,
+            'K2': 1 / (5.5 * 1.1),
             'n_m2': 0.55,
         },
         'test_parameters': {
@@ -55,11 +60,11 @@ MODEL_DATA = {
     },
     'TSLangmuir': {
         'initial_guess': {
-            'K1': 2,
+            'K1': 10 / (4.42 * 1.1),
             'n_m1': 0.44,
-            'K2': 4,
+            'K2': 1 / (4.42 * 1.1),
             'n_m2': 0.44,
-            'K3': 4,
+            'K3': 0.1 / (4.42 * 1.1),
             'n_m3': 0.22,
         },
         'test_parameters': {
@@ -78,7 +83,7 @@ MODEL_DATA = {
     },
     'BET': {
         'initial_guess': {
-            'C': 10,
+            'C': 1 / 1.1,
             'N': 0.01,
             'n_m': 1.1,
         },
@@ -95,7 +100,7 @@ MODEL_DATA = {
     },
     'GAB': {
         'initial_guess': {
-            'C': 100,
+            'C': 10 / 1.1,
             'K': 0.01,
             'n_m': 1.1,
         },
@@ -112,7 +117,7 @@ MODEL_DATA = {
     },
     'Freundlich': {
         'initial_guess': {
-            'K': 11,
+            'K': 1,
             'm': 1,
         },
         'test_parameters': {
@@ -129,7 +134,7 @@ MODEL_DATA = {
         'initial_guess': {
             'e': 1000,
             'n_m': 1.1,
-            'm': 1,
+            'm': 2,
         },
         'test_parameters': {
             'e': 3000,
@@ -160,8 +165,8 @@ MODEL_DATA = {
     'Quadratic': {
         'initial_guess': {
             'n_m': 0.55,
-            'Ka': 10,
-            'Kb': 100,
+            'Ka': 2 / 1.1,
+            'Kb': (1 / 1.1)**2,
         },
         'test_parameters': {
             'n_m': 10,
@@ -177,7 +182,7 @@ MODEL_DATA = {
     'TemkinApprox': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             'tht': 0,
         },
         'test_parameters': {
@@ -188,13 +193,13 @@ MODEL_DATA = {
         'test_values': {
             'pressure': [0.0, 0.1, 1.0, 10.0],
             'loading': [0.0, 1.296296296, 3.587962963, 4.807728551],
-            'spreading_pressure': [2.5, 4.249547763, 9.722686235, 19.75620621],
+            'spreading_pressure': [0.0, 1.7495477627630445, 7.222686235029164, 17.256206210526667],
         },
     },
     'Toth': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             't': 1,
         },
         'test_parameters': {
@@ -211,10 +216,10 @@ MODEL_DATA = {
     'DSToth': {
         'initial_guess': {
             'n_m1': 0.55,
-            'K1': 4,
+            'K1': 10 / (5.5 * 1.1),
             't1': 1,
             'n_m2': 0.55,
-            'K2': 6,
+            'K2': 1 / (5.5 * 1.1),
             't2': 1,
         },
         'test_parameters': {
@@ -234,10 +239,10 @@ MODEL_DATA = {
     'ChemiPhysisorption': {
         'initial_guess': {
             'n_m1': 0.55,
-            'K1': 4,
+            'K1': 10 / (5.5 * 1.1),
             't1': 1,
-            'n_m2': 0.55,
-            'K2': 6,
+            'n_m2': 0.55 * 15.154262241479264,
+            'K2': 1 / (5.5 * 1.1),
             'Ea': 2718.282,
         },
         'test_parameters': {
@@ -256,7 +261,7 @@ MODEL_DATA = {
     },
     'JensenSeaton': {
         'initial_guess': {
-            'K': 10,
+            'K': 1 / 1.1,
             'n_m': 1.1,
             'k': 0.1,
             't': 1,
@@ -275,7 +280,7 @@ MODEL_DATA = {
     },
     'Virial': {
         'initial_guess': {
-            'K': 11,
+            'K': 1,
             'A': 0.0,
             'B': 0.0,
             'C': 0.0,
@@ -295,7 +300,7 @@ MODEL_DATA = {
     'FHVST': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             'a1v': 0,
         },
         'test_parameters': {
@@ -312,7 +317,7 @@ MODEL_DATA = {
     'WVST': {
         'initial_guess': {
             'n_m': 1.1,
-            'K': 10,
+            'K': 1 / 1.1,
             'L1v': 1,
             'Lv1': 1,
         },
@@ -325,7 +330,43 @@ MODEL_DATA = {
         'test_values': {
             'pressure': [0.0, 0.101346218, 0.534999558],
             'loading': [0.0, 0.2, 1.0],
-            'spreading_pressure': [0.0, 15.77393361, 25.0],
+            'spreading_pressure': [0.0, 0.20133854063714926, 1.0339957025836204],
+        },
+    },
+    'Unilan': {
+        'initial_guess': {'n_m': 1.1, 'K': 1 / 1.1, 's': 1},
+        'test_parameters': {'n_m': 5, 'K': 2, 's': 1},
+        'test_values': {
+            'pressure': [0, 0.1, 0.5, 2],
+            'loading': [0, 0.907897087, 2.5, 3.923612987],
+            'spreading_pressure': [0, 1.028200251751, 3.669095185103, 8.180680854528],
+        },
+    },
+    'Sips': {
+        'initial_guess': {'n_m': 1.1, 'K': 1 / 1.1, 't': 1},
+        'test_parameters': {'n_m': 5, 'K': 2, 't': 0.5},
+        'test_values': {
+            'pressure': [0, 0.125, 0.5, 2],
+            'loading': [0, 5 / 3, 2.5, 10 / 3],
+            'spreading_pressure': [0, 4.054651081082, 6.931471805599, 10.986122886681],
+        },
+    },
+    'FowlerGuggenheim': {
+        'initial_guess': {'n_m': 1.1, 'K': 1 / 1.1, 'g': 0},
+        'test_parameters': {'n_m': 5, 'K': 2, 'g': 1},
+        'test_values': {
+            'pressure': [0, 0.102341344135, 0.303265329856, 0.898657928234],
+            'loading': [0, 1, 2.5, 4],
+            'spreading_pressure': [0, 1.015717756571, 2.840735902800, 6.447189562171],
+        },
+    },
+    'DubininSerpinsky': {
+        'initial_guess': {'n_0': 1.1, 'c': 1 / 2.1},
+        'test_parameters': {'n_0': 2, 'c': 0.5},
+        'test_values': {
+            'pressure': [0, 0.2, 0.5, 1],
+            'loading': [0, 2 / 9, 2 / 3, 2],
+            'spreading_pressure': [0, 0.210721031316, 0.575364144904, 1.386294361120],
         },
     },
 }
@@ -350,10 +391,57 @@ FIT_DOMAINS = {
     'Virial': (0.001, 2),
     'FHVST': (0.001, 24),
     'WVST': (0.001, 24),
+    'Unilan': (0.001, 100),
+    'Sips': (0.001, 100),
+    'FowlerGuggenheim': (0.001, 4.9),
+    'DubininSerpinsky': (0.001, 0.99),
 }
 
 FIT_PARAMETER_OVERRIDES = {
-    'DA': {'m': 2.5},  # Keep the perturbed guess inside the exponent bounds.
     'DSToth': {'K1': 0.2, 'K2': 5},  # Separate the sites for identifiable recovery.
     'ChemiPhysisorption': {'K1': 0.2, 'K2': 5, 'Ea': 1000},  # Resolve both curve contributions at RT=1000.
 }
+
+# Model, parameter overrides, effective loading capacity, pressure at capacity.
+ANALYTICAL_INVERSE_CASES = [
+    ('Henry', {}, float('inf'), float('inf')),
+    ('Langmuir', {}, 5, float('inf')),
+    ('DSLangmuir', {}, 6, float('inf')),
+    ('BET', {}, float('inf'), float('inf')),
+    ('GAB', {}, float('inf'), float('inf')),
+    ('Freundlich', {}, float('inf'), float('inf')),
+    ('DA', {}, 10, 1),
+    ('DR', {}, 10, 1),
+    ('Quadratic', {}, 20, float('inf')),
+    ('Toth', {}, 5, float('inf')),
+    ('Unilan', {}, 5, float('inf')),
+    ('Unilan', {'s': 0}, 5, float('inf')),
+    ('Sips', {}, 5, float('inf')),
+    ('DubininSerpinsky', {}, 2, 1),
+    ('DubininSerpinsky', {'c': 2}, float('inf'), float('inf')),
+    ('BET', {'N': 0}, 10, float('inf')),
+    ('BET', {'C': 0.05}, float('inf'), float('inf')),
+    ('BET', {'C': 0.01}, float('inf'), float('inf')),
+    ('GAB', {'C': 1}, float('inf'), float('inf')),
+    ('GAB', {'C': 0.5}, float('inf'), float('inf')),
+    ('Quadratic', {'Kb': 0}, 10, float('inf')),
+    ('Quadratic', {'Ka': 0}, 20, float('inf')),
+    ('DSLangmuir', {'K2': 0}, 5, float('inf')),
+    ('DSLangmuir', {'K1': 0}, 1, float('inf')),
+    ('DSLangmuir', {'n_m2': 0}, 5, float('inf')),
+    ('Toth', {'t': 0.5}, 5, float('inf')),
+    ('Henry', {'K': 0}, 0, 0),
+    ('Langmuir', {'K': 0}, 0, 0),
+    ('Langmuir', {'n_m': 0}, 0, 0),
+    ('DSLangmuir', {'K1': 0, 'K2': 0}, 0, 0),
+    ('BET', {'C': 0}, 0, 0),
+    ('GAB', {'K': 0}, 0, 0),
+    ('GAB', {'C': 0}, 0, 0),
+    ('Freundlich', {'K': 0}, 0, 0),
+    ('Quadratic', {'Ka': 0, 'Kb': 0}, 0, 0),
+    ('Toth', {'K': 0}, 0, 0),
+    ('Toth', {'t': 0}, 0, 0),
+    ('Freundlich', {'m': 0}, 0, 0),
+    ('DA', {'e': 0}, 0, 0),
+    ('DR', {'e': 0}, 0, 0),
+]

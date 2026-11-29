@@ -900,11 +900,12 @@ def isotherm_to_aif(isotherm: BaseIsotherm, path: Optional[str] = None, version:
 
     elif isinstance(isotherm, ModelIsotherm):
         _write_text_pair(block, "_pygaps_model_name", isotherm.model.name)
-        _write_text_pair(block, "_pygaps_model_rmse", f"{isotherm.model.rmse}")
         _write_text_pair(block, "_pygaps_model_pressure_range_min", f"{isotherm.model.pressure_range[0]}")
         _write_text_pair(block, "_pygaps_model_pressure_range_max", f"{isotherm.model.pressure_range[1]}")
         _write_text_pair(block, "_pygaps_model_loading_range_min", f"{isotherm.model.loading_range[0]}")
         _write_text_pair(block, "_pygaps_model_loading_range_max", f"{isotherm.model.loading_range[1]}")
+        if isotherm.model.fit_info is not None:
+            _write_text_pair(block, "_pygaps_model_fit_info", json.dumps(isotherm.model.fit_info))
         for key, val in isotherm.model.params.items():
             _write_text_pair(block, f"_pygaps_model_param_{key}", f"{val}")
 
@@ -1133,7 +1134,10 @@ def isotherm_from_aif(str_or_path: str, version: Optional[str] = None, **isother
         model = {}
 
         model['name'] = raw_dict.pop("model_name")
-        model['rmse'] = raw_dict.pop("model_rmse")
+        if 'model_rmse' in raw_dict:
+            model['rmse'] = raw_dict.pop("model_rmse")
+        if 'model_fit_info' in raw_dict:
+            model['fit_info'] = raw_dict.pop('model_fit_info')
         model['pressure_range'] = [
             raw_dict.pop("model_pressure_range_min"),
             raw_dict.pop("model_pressure_range_max"),

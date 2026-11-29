@@ -6,6 +6,8 @@ and is used to check for any deprecations.
 
 """
 
+import json
+import math
 from io import StringIO
 
 import pandas
@@ -21,7 +23,7 @@ from pygaps.utilities.string_utilities import _from_list
 from pygaps.utilities.string_utilities import _to_string
 from pygaps.utilities.string_utilities import cast_string
 
-_parser_version = "3.0"
+_parser_version = "4.0"
 
 
 def isotherm_to_csv(isotherm, path=None, separator=','):
@@ -70,9 +72,10 @@ def isotherm_to_csv(isotherm, path=None, separator=','):
     elif isinstance(isotherm, ModelIsotherm):
         output.write('model:[name and parameters]\n')
         output.write(('name' + separator + isotherm.model.name + '\n'))
-        output.write(('rmse' + separator + _to_string(isotherm.model.rmse) + '\n'))
         output.write(('pressure range' + separator + _to_string(isotherm.model.pressure_range) + '\n'))
         output.write(('loading range' + separator + _to_string(isotherm.model.loading_range) + '\n'))
+        if isotherm.model.fit_info is not None:
+            output.write('fit_info' + separator + json.dumps(isotherm.model.fit_info) + '\n')
         output.writelines([param + separator + str(isotherm.model.params[param]) + '\n' for param in isotherm.model.params])
 
     if path:
@@ -130,7 +133,19 @@ def isotherm_from_csv(str_or_path, separator=',', **isotherm_parameters):
 
     # version check
     version = raw_dict.pop("file_version", None)
-    if not version or float(version) < float(_parser_version):
+    if version is not None:
+        try:
+            numeric_version = float(version)
+        except (TypeError, ValueError) as err:
+            raise ParsingError(f"Invalid CSV file version: {version!r}.") from err
+        if not math.isfinite(numeric_version):
+            raise ParsingError(f"Invalid CSV file version: {version!r}.")
+        if numeric_version > float(_parser_version):
+            raise ParsingError(
+                f"CSV file version {version} is newer than supported version {_parser_version}; "
+                "upgrade pyGAPS to read this file."
+            )
+    if version is None or numeric_version < 3.0:
         logger.warning(
             f"The file version is {version} while the parser uses version {_parser_version}. "
             "Strange things might happen, so double check your data."
@@ -167,16 +182,20 @@ def isotherm_from_csv(str_or_path, separator=',', **isotherm_parameters):
         line = raw_csv.readline().rstrip()
         model['name'] = line.split(sep=separator)[1]
         line = raw_csv.readline().rstrip()
-        model['rmse'] = line.split(sep=separator)[1]
-        line = raw_csv.readline().rstrip()
+        if line.split(sep=separator, maxsplit=1)[0] == 'rmse':
+            model['rmse'] = float(line.split(sep=separator, maxsplit=1)[1])
+            line = raw_csv.readline().rstrip()
         model['pressure_range'] = _from_list(line.split(sep=separator)[1])
         line = raw_csv.readline().rstrip()
         model['loading_range'] = _from_list(line.split(sep=separator)[1])
         line = raw_csv.readline().rstrip()
         model['parameters'] = {}
         while line != "":
-            values = line.split(sep=separator)
-            model['parameters'][values[0]] = float(values[1])
+            key, value = line.split(sep=separator, maxsplit=1)
+            if key == 'fit_info':
+                model['fit_info'] = json.loads(value)
+            else:
+                model['parameters'][key] = float(value)
             line = raw_csv.readline().rstrip()
 
         isotherm = ModelIsotherm(

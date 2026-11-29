@@ -1,8 +1,7 @@
 """Dubinin-Radushkevitch isotherm model."""
 
 import numpy
-from scipy import constants
-from scipy import integrate
+from scipy import special
 
 from pygaps.modelling.base_model import IsothermBaseModel
 
@@ -13,7 +12,7 @@ class DR(IsothermBaseModel):
 
     .. math::
 
-        n(p) = n_t \exp\Big[-\Big(\frac{-RT\ln(p/p_0)}{\varepsilon}\Big)^{2}\Big]
+        n(p) = n_m \exp\Big[-\Big(\frac{-RT\ln(p/p_0)}{\varepsilon}\Big)^{2}\Big]
 
     The pressure passed should be in a relative basis.
 
@@ -30,8 +29,8 @@ class DR(IsothermBaseModel):
 
     There are two parameters which define the model:
 
-    * The total amount adsorbed (`n_t`), analogous to the monolayer capacity in
-      the Langmuir model.
+    * The limiting loading (`n_m`) at saturation pressure, analogous to the
+      monolayer capacity in the Langmuir model.
     * A potential energy term `e`.
 
     It describes adsorption in a single uniform type of pores. To note
@@ -48,18 +47,21 @@ class DR(IsothermBaseModel):
 
     # Model parameters
     name = 'DR'
-    formula = r"n(p) = n_t \exp [-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{2}]"
+    formula = r"n(p) = n_m \exp [-(\frac{-RT\ln(p/p_0)}{\varepsilon})^{2}]"
     calculates = 'loading'
+    guess_priority = 3
     param_names = ("n_m", "e")
     param_default_bounds = (
         (0, numpy.inf),
-        (0, numpy.inf),
+        (1e-6, numpy.inf),
     )
-    minus_rt = -1000  # initial value for guess
+    requires_temperature = True
+    requires_relative_pressure = True
 
-    def __init_parameters__(self, params):
-        """Initialize model parameters from isotherm data."""
-        self.minus_rt = -constants.gas_constant * params['temperature']
+    @property
+    def minus_rt(self):
+        """Return -RT from the model's Kelvin temperature."""
+        return -self.rt
 
     def loading(self, pressure):
         """
@@ -67,17 +69,22 @@ class DR(IsothermBaseModel):
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the loading.
+        pressure : float or ndarray
+            Normalized relative pressure, between zero and one inclusive.
 
         Returns
         -------
-        float
+        float or ndarray
             Loading at specified pressure.
+
+        Notes
+        -----
+        Zero pressure returns zero loading.
         """
         nm = self.params['n_m']
         e = self.params['e']
-        return nm * numpy.exp(-((self.minus_rt * numpy.log(pressure) / e) ** 2))
+        with numpy.errstate(divide='ignore'):
+            return nm * numpy.exp(-((self.minus_rt * numpy.log(pressure) / e) ** 2))
 
     def pressure(self, loading):
         r"""
@@ -102,7 +109,12 @@ class DR(IsothermBaseModel):
         """
         nm = self.params['n_m']
         e = self.params['e']
-        return numpy.exp(e / self.minus_rt * numpy.sqrt(-numpy.log(loading / nm)))
+        return self._pressure_from_loading(
+            loading,
+            lambda n: numpy.exp(e / self.minus_rt * numpy.sqrt(-numpy.log(n / nm))),
+            capacity=nm if e > 0 and self.minus_rt < 0 else 0,
+            saturation_pressure=1.0,
+        )
 
     def spreading_pressure(self, pressure):
         r"""
@@ -113,22 +125,36 @@ class DR(IsothermBaseModel):
 
         .. math::
 
-            \pi = \int_{0}^{p_i} \frac{n_i(p_i)}{p_i} dp_i
+            \pi(p_i) = \int_{0}^{p_i} \frac{n(p)}{p} \, dp
 
-        The integral for the DR model cannot be solved analytically
-        and must be calculated numerically.
+        The analytic expression uses the complementary error function:
+
+        .. math::
+
+            \pi(x) = \frac{n_m a\sqrt{\pi}}{2}
+                     \operatorname{erfc}\left(\frac{-\ln x}{a}\right),
+            \qquad a = \frac{\varepsilon}{RT},\quad x = p/p_0.
 
         Parameters
         ----------
-        pressure : float
-            The pressure at which to calculate the spreading pressure.
+        pressure : float or ndarray
+            Normalized relative pressure, between zero and one inclusive.
 
         Returns
         -------
-        float
+        float or ndarray
             Spreading pressure at specified pressure.
+
+        Notes
+        -----
+        Callers must supply physical pressures. ModelIsotherm validates inputs.
+        Zero pressure returns zero spreading pressure.
         """
-        return integrate.quad(lambda x: self.loading(x) / x, 0, pressure)[0]
+        a = self.params['e'] / self.rt
+        with numpy.errstate(divide='ignore'):
+            return self.params['n_m'] * a * numpy.sqrt(numpy.pi) / 2 * special.erfc(
+                -numpy.log(pressure) / a,
+            )
 
     def initial_guess(self, pressure, loading):
         """
