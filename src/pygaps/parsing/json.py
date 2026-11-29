@@ -58,6 +58,7 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
         # we turn the raw dataframe into a dictionary
         isotherm_data_dict = isotherm.data_raw.to_dict(orient='index')
 
+        # TODO this is ugly and should be updated to integers rather than strings for the branch marker
         def process_data(value):
             """Persist the branch marker for every point."""
             value['branch'] = int(value.get('branch', 0))
