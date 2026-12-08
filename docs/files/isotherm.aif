@@ -1,54 +1,70 @@
-data_830a707e2c95c8db400979a9cba7c92d
-_audit_aif_version 'd546195'
-_audit_creation_method pyGAPS
-_exptl_adsorptive 'carbon dioxide'
-_exptl_temperature 303.0
-_adsnt_material_id 'HKUST-1(Cu)'
-_exptl_operator 'PI'
-_exptl_date '2010-05-21 00:00:00'
-_exptl_instrument 'device1'
-_adsnt_degas_temperature '150.0'
-_adsnt_sample_id 'KRICT'
-_units_temperature K
-_units_pressure bar
-_units_loading mmol/g
-_pygaps_iso_type 'calorimetry'
-_pygaps_project 'ACRONYM'
-_pygaps_comment 'a comment'
+data_54b0bcc26bcd573f20cf78f166c6a9ec
+_audit_aif_version                '1.0.0'
+_audit_creation_date              '2026-12-07T23:53:31+00:00'
+_audit_creation_method            'pyGAPS export'
+_audit_creation_software          'pyGAPS 4.6.2.dev113+dirty'
+
+_exptl_date                       '2010-05-21 00:00:00'
+_exptl_instrument                 'device1'
+_exptl_method                     'unspecified'
+_exptl_operator                   'PI'
+_exptl_temperature                303.0
+
+_adsnt_degas_temperature          150.0
+_adsnt_material_name              'HKUST-1(Cu)'
+_adsnt_sample_name                'KRICT'
+
+_adsorptive_name                  'carbon dioxide'
+
+_units_enthalpy                   'kJ/mol'
+_units_pressure                   'bar'
+_units_sorbed_amount              'mmol/g'
+_units_temperature                'K'
+
+_pygaps_comment                   'a comment'
+_pygaps_experimental_info         'calorimetry'
+_pygaps_loading_basis             'molar'
+_pygaps_loading_unit              'mmol'
+_pygaps_material_basis            'mass'
+_pygaps_material_unit             'g'
+_pygaps_pressure_mode             'absolute'
+_pygaps_project                   'ACRONYM'
 
 loop_
+_adsorp_index
 _adsorp_pressure
 _adsorp_amount
-_adsorp_enthalpy
-0.15584 0.76233 28.788
-0.32594 1.5333 28.761
-0.55444 2.4976 28.75
-0.80724 3.4701 28.848
-1.0339 4.2555 28.963
-1.2515 4.9354 28.849
-1.5303 5.7126 28.736
-1.8097 6.397 28.577
-2.0767 6.9739 28.537
-3.4574 9.1217 28.97
-5.3613 10.796 29.791
-6.7474 11.526 31.493
-9.1746 12.356 32.981
-10.661 12.657 39.655
-12.109 12.931 35.166
-15.142 13.472 30.487
-16.874 13.779 25.011
-18.419 14.059 22.062
-20.188 14.386 20.186
-24.68 15.003 20.186
+_adsorp_enthalpy_differential
+1  0.155838709677 0.762328237035 28.7879686051
+2  0.325938709677 1.53334900386  28.7609392637
+3  0.554438709677 2.49757265501  28.749976751
+4  0.807238709677 3.47012103282  28.8481697142
+5  1.03393870968  4.25550607359  28.9629352
+6  1.25153870968  4.93536780519  28.8488689145
+7  1.53033870968  5.71257320765  28.7363563209
+8  1.80973870968  6.39700776403  28.5766309989
+9  2.07673870968  6.97389987774  28.5366503282
+10 3.45743870968  9.12173999444  28.970042714
+11 5.36133870968  10.7964298573  29.791154046
+12 6.74743870968  11.5264390801  31.492626289
+13 9.17463870968  12.356451494   32.9810363992
+14 10.6609387097  12.6572985072  39.6552951515
+15 12.1094387097  12.9310244796  35.1655813292
+16 15.1416387097  13.4715688623  30.4872904337
+17 16.8738387097  13.778726163   25.0111492948
+18 18.4189387097  14.0590222875  22.0622888263
+19 20.1876387097  14.3864120507  20.1857518911
+20 24.6796387097  15.003115149   20.1857518911
 
 loop_
+_desorp_index
 _desorp_pressure
 _desorp_amount
-_desorp_enthalpy
-22.197 14.938 20.186
-18.272 14.714 20.186
-14.975 14.404 20.186
-12.236 14.023 20.186
-9.3094 13.404 20.186
-6.7259 12.531 20.186
-4.4989 11.199 20.186
+_desorp_enthalpy_differential
+1 22.1972387097 14.9380137549 20.1857518911
+2 18.2715387097 14.7136369622 20.1857518911
+3 14.9745387097 14.4043483117 20.1857518911
+4 12.2355387097 14.0233769959 20.1857518911
+5 9.30943870968 13.4039520423 20.1857518911
+6 6.72593870968 12.5311085837 20.1857518911
+7 4.49893870968 11.199293307  20.1857518911

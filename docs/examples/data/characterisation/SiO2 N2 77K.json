@@ -3,7 +3,7 @@
     "adsorbate": "nitrogen",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "Isotherme",
+    "experimental_info": "Isotherme",
     "isotherm_data": [
         {
             "loading": 0.371655,
@@ -189,16 +189,18 @@
             "pressure": 0.182883324611
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "molar",
     "loading_unit": "mmol",
-    "instrument": "Triflex",
-    "material": "SiO2",
-    "material_batch": "Test",
+    "experimental_instrument": "Triflex",
+    "material": {
+        "sample_name": "Test",
+        "name": "SiO2",
+        "activation_temperature": 150.0
+    },
     "pressure_mode": "absolute",
     "pressure_unit": "bar",
-    "activation_temperature": 150.0,
     "temperature": 77.355,
     "temperature_unit": "K",
-    "user": "PI"
+    "experimental_operator": "PI"
 }

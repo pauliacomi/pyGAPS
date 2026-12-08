@@ -79,6 +79,23 @@ class TestPointIsotherm:
         basic_pointisotherm.data_raw = basic_pointisotherm.data_raw[:5]
         assert iso_id != basic_pointisotherm.iso_id
 
+    def test_isotherm_id_with_nested_data(self, basic_pointisotherm):
+        basic_pointisotherm.data_raw['notes'] = [
+            ['item'], {'b': 2, 'a': 1},
+            *[None] * (len(basic_pointisotherm.data_raw) - 2),
+        ]
+        iso_id = basic_pointisotherm.iso_id
+        basic_pointisotherm.data_raw.at[1, 'notes'] = {'a': 1, 'b': 2}
+        assert basic_pointisotherm.iso_id == iso_id
+        basic_pointisotherm.data_raw.at[0, 'notes'] = '["item"]'
+        assert basic_pointisotherm.iso_id != iso_id
+
+        basic_pointisotherm.data_raw.at[1, 'notes'] = None
+        basic_pointisotherm.data_raw.at[0, 'notes'] = ['item']
+        iso_id = basic_pointisotherm.iso_id
+        basic_pointisotherm.data_raw.at[0, 'notes'] = '[["item"]]'
+        assert basic_pointisotherm.iso_id != iso_id
+
     @pytest.mark.parametrize('missing_key', ['loading_key', 'pressure_key'])
     def test_isotherm_miss_key(
         self,

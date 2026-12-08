@@ -2,7 +2,7 @@
     "adsorbate": "nitrogen",
     "apparatus": "TriStar II 3020 3.02",
     "comment": "A completed sample",
-    "date": "2017-06-17T12:27:21",
+    "experimental_date": "2017-06-17T12:27:21",
     "file_version": "3.0",
     "isotherm_data": [
         {
@@ -548,10 +548,12 @@
     ],
     "loading_basis": "volume_liquid",
     "loading_unit": "cm3",
-    "material": "Sample A",
+    "material": {
+        "name": "Sample A",
+        "sample_mass": 0.1013,
+        "sample_mass_unit": "g"
+    },
     "material_basis": "mass",
-    "material_mass": 0.1013,
-    "material_unit": "g",
     "operator": "PI",
     "pressure_mode": "relative",
     "pressure_unit": null,

@@ -3,8 +3,8 @@
     "adsorbate": "carbon dioxide",
     "material_basis": "mass",
     "material_unit": "g",
-    "date": "2010-05-21 00:00:00",
-    "iso_type": "Calorimetrie",
+    "experimental_date": "2010-05-21 00:00:00",
+    "experimental_info": "Calorimetrie",
     "isotherm_data": [
         {
             "enthalpy": 28.7879686051,
@@ -149,16 +149,18 @@
             "pressure": 4.49893870968
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "molar",
     "loading_unit": "mmol",
-    "instrument": "CV",
-    "material": "HKUST-1(Cu)",
-    "material_batch": "KRICT",
+    "experimental_instrument": "CV",
+    "material": {
+        "sample_name": "KRICT",
+        "name": "HKUST-1(Cu)",
+        "activation_temperature": 150.0
+    },
     "pressure_mode": "absolute",
     "pressure_unit": "bar",
     "project": "EU MACADEMIA",
-    "activation_temperature": 150.0,
     "temperature": 303.0,
-    "user": "ADW"
+    "experimental_operator": "ADW"
 }

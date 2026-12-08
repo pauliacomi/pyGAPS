@@ -30,10 +30,9 @@ dependencies = [
     "matplotlib>=3.5.0",
     "coolprop>=6.4.1; python_version < '3.13'",
     "coolprop>=6.7.0; python_version >= '3.13'",
-    "adsorption-file-parser>=0.2.6",
+    "adsorption-file-parser[aif]==1.0.5",
     "xlrd>=1.2.0",
     "openpyxl>=3.0.7",
-    "gemmi>=0.5.1",
     "requests>=2.20",
 ]
 

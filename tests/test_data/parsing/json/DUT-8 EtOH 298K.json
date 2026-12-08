@@ -1,8 +1,8 @@
 {
     "adsorbate": "ethanol",
-    "date": "2020-10-19T00:00:00",
+    "experimental_date": "2020-10-19T00:00:00",
     "file_version": "3.0",
-    "instrument": "BEL 00348",
+    "experimental_instrument": "BEL 00348",
     "isotherm_data": [
         {
             "loading": -0.0078034,
@@ -312,15 +312,17 @@
     ],
     "loading_basis": "molar",
     "loading_unit": "mL(STP)",
-    "material": "DUT-8",
+    "material": {
+        "name": "DUT-8",
+        "sample_name": "LA-133_DUT-8(Zn)_isp_cp_EtOH_298K",
+        "sample_mass": 0.0246,
+        "sample_mass_unit": "g"
+    },
     "material_basis": "mass",
-    "material_batch": "LA-133_DUT-8(Zn)_isp_cp_EtOH_298K",
-    "material_mass": 0.0246,
-    "material_mass_unit": "g",
     "material_unit": "g",
     "pressure_mode": "relative%",
     "pressure_unit": null,
     "temperature": 298.0,
     "temperature_unit": "K",
-    "user": "Leila"
+    "experimental_operator": "Leila"
 }

@@ -1,7 +1,11 @@
 {
     "file_version": "3.0",
-    "material": "Carbon X1",
-    "material_batch": "X1",
+    "material": {
+        "sample_name": "X1",
+        "name": "Carbon X1",
+        "activation_temperature": 150.0,
+        "activation_summary": "acid activated"
+    },
     "adsorbate": "nitrogen",
     "temperature": 77.355,
     "temperature_unit": "K",
@@ -11,12 +15,10 @@
     "loading_unit": "mmol",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "physisorption",
-    "user": "PI",
-    "instrument": "homemade1",
-    "activation_temperature": 150.0,
-    "lab": "local",
-    "treatment": "acid activated",
+    "experimental_info": "physisorption",
+    "experimental_operator": "PI",
+    "experimental_instrument": "homemade1",
+    "citation_institution": "local",
     "isotherm_data": [
         {
             "loading": 0.510281,

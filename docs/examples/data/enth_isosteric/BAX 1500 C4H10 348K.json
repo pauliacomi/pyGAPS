@@ -3,7 +3,7 @@
     "adsorbate": "n-butane",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "isotherm",
+    "experimental_info": "isotherm",
     "isotherm_data": [
         {
             "loading": 0.446,
@@ -184,8 +184,10 @@
     ],
     "loading_basis": "molar",
     "loading_unit": "mmol",
-    "material": "TEST",
-    "material_batch": "TB",
+    "material": {
+        "name": "TEST",
+        "sample_name": "TB"
+    },
     "pressure_mode": "absolute",
     "pressure_unit": "bar",
     "temperature": 348.15,

@@ -3,7 +3,7 @@
     "adsorbate": "carbon dioxide",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "Calorimetrie",
+    "experimental_info": "Calorimetrie",
     "isotherm_data": [
         {
             "enthalpy": 34.7296854523,
@@ -183,16 +183,18 @@
             "pressure": 1.84143809524
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "molar",
     "loading_unit": "mmol",
-    "instrument": "CV",
-    "material": "Takeda 5A",
-    "material_batch": "Test",
+    "experimental_instrument": "CV",
+    "material": {
+        "sample_name": "Test",
+        "name": "Takeda 5A",
+        "activation_temperature": 150.0
+    },
     "pressure_mode": "absolute",
     "pressure_unit": "bar",
-    "activation_temperature": 150.0,
     "temperature": 303.0,
     "temperature_unit": "K",
-    "user": "ADW"
+    "experimental_operator": "ADW"
 }

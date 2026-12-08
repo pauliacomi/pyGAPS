@@ -31,7 +31,7 @@ wheels = [
 
 [[package]]
 name = "adsorption-file-parser"
-version = "0.3.0"
+version = "1.0.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "openpyxl" },
@@ -39,9 +39,14 @@ dependencies = [
     { name = "xlrd" },
     { name = "xlwt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f2/49/42ad5a4a2cba8952dcd001e64607db8f6e6c9b00870387e166fd3d1d86b3/adsorption_file_parser-0.3.0.tar.gz", hash = "sha256:cd55a97f7b8f166d50ea0cba26359674289fd289838c4fb256d2215784dd708f", size = 2171517, upload-time = "2025-01-10T22:50:37.79Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/72/06/ab19e3dfdfbe96dbef595b23db011b69b927410fc2c952cef15dbae6dd60/adsorption_file_parser-1.0.5.tar.gz", hash = "sha256:09e06e274c3610eaab90d5339314a11f78b85c8012ed74ccb63f551328f6438b", size = 2339689, upload-time = "2026-12-08T00:18:16.77Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b7/24/5ea1d13445c3dac93cab37d0b1e035e0b7f8518be51c4af7460df73a1ba6/adsorption_file_parser-0.3.0-py3-none-any.whl", hash = "sha256:10952db57ba7ca58935c5892085b5de1408715e72b0c2b102a599261ec8c9603", size = 31766, upload-time = "2025-01-10T22:50:34.751Z" },
+    { url = "https://files.pythonhosted.org/packages/da/16/c15909fedbbe3c905e7d696abe330d23cc5dc2a265d71f9213241eb94601/adsorption_file_parser-1.0.5-py3-none-any.whl", hash = "sha256:6d6db536575c4039eea02e0062324af0e267a53db3fb195b42709509f5ec7ad2", size = 66180, upload-time = "2026-12-08T00:18:15.599Z" },
+]
+
+[package.optional-dependencies]
+aif = [
+    { name = "gemmi" },
 ]
 
 [[package]]
@@ -2120,9 +2125,8 @@ wheels = [
 name = "pygaps"
 source = { editable = "." }
 dependencies = [
-    { name = "adsorption-file-parser" },
+    { name = "adsorption-file-parser", extra = ["aif"] },
     { name = "coolprop" },
-    { name = "gemmi" },
     { name = "matplotlib" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -2197,10 +2201,9 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "adsorption-file-parser", specifier = ">=0.2.6" },
+    { name = "adsorption-file-parser", extras = ["aif"], specifier = "==1.0.5" },
     { name = "coolprop", marker = "python_full_version < '3.13'", specifier = ">=6.4.1" },
     { name = "coolprop", marker = "python_full_version >= '3.13'", specifier = ">=6.7.0" },
-    { name = "gemmi", specifier = ">=0.5.1" },
     { name = "matplotlib", specifier = ">=3.5.0" },
     { name = "numpy", specifier = ">=1.21.3" },
     { name = "openpyxl", specifier = ">=3.0.7" },

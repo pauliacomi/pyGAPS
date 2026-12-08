@@ -1,0 +1,44 @@
+# Binary CO2/N2 mixture adsorption
+
+data_multicomponent_co2_n2
+
+    _audit_aif_version                "v1.0"
+
+    _exptl_operator                   "Clara Jensen"
+    _exptl_date                       2024-08-10T10:00:00
+    _exptl_temperature                298.15
+    _exptl_method                     "gravimetric"
+    _exptl_instrument                 "DVS Carbon"
+    _exptl_isotherm_type              "excess"
+
+    _adsnt_material_name              "HKUST-1"
+    _adsnt_sample_name                "HKUST1-B2-05"
+    _adsnt_sample_mass                0.0834
+
+    loop_
+        _adsorptive_component_index
+        _adsorptive_component_name
+        _adsorptive_component_cas
+        1  "CO2"  "124-38-9"
+        2  "N2"   "7727-37-9"
+
+    _units_temperature                "K"
+    _units_pressure                   "Pa"
+    _units_mass                       "g"
+    _units_sorbed_amount              "mmol/g"
+    _units_composition_type           "mole_fraction"
+
+    loop_
+        _adsorp_index
+        _adsorp_pressure
+        _adsorp_composition_component_1
+        _adsorp_composition_component_2
+        _adsorp_amount_component_1
+        _adsorp_amount_component_2
+        1  10000.0    0.15	  0.85	0.82   0.05
+        2  25000.0    0.15	  0.85	1.65   0.12
+        3  50000.0    0.15	  0.85	2.78   0.23
+        4  75000.0    0.15	  0.85	3.56   0.34
+        5  100000.0   0.15	  0.85	4.12   0.45
+        6  125000.0   0.15	  0.85	4.58   0.56
+        7  150000.0   0.15	  0.85	4.92   0.67

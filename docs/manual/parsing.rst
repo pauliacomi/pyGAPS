@@ -111,6 +111,9 @@ code to convert it to a AIF string or file.
     # or for convenience
     my_isotherm.to_aif('path/to/file.aif')
 
+When writing to a file, the final extension is replaced with ``.aif``; if the
+path has no extension, ``.aif`` is appended. For example, ``file.txt`` writes
+to ``file.aif``. The AIF data block is named using the isotherm's ID at export time.
 
 To parse an AIF file as an isotherm, use the *from* function.
 
@@ -125,17 +128,21 @@ Point isotherms are recognised from adsorption/desorption data loops and models
 from their model-name tag; unrelated metadata such as ``dataset_id`` or
 ``model_note`` does not select an isotherm type.
 
-When an experimental method is missing, AIF v1.0 exports use ``unspecified``.
-pyGAPS records that this value was generated, restoring the original metadata
-on re-import rather than adding a method to the isotherm. An explicitly supplied
-``unspecified`` method is preserved. Numerical data is written to eight
-significant figures, so round-trip identity is only retained when data and other
-metadata are unchanged by serialisation.
+The AIF schema, metadata aliases and STAR file plumbing are handled by the
+`adsorption-file-parser <https://github.com/AIF-development-team/adsorption-file-parser>`__
+package; :mod:`pygaps.parsing.afp` converts between an isotherm and the
+parser's metadata/data dictionaries. The parser only writes the latest AIF version
+(``1.0.0``).
 
-AIF v1.0 exports also include supported adsorbate details such as CAS number,
-InChI, SMILES, formula and molecular weight. A quadrupole moment is written only
-when ``units_quadrupole_moment`` is specified; otherwise it is omitted with a
-warning because the value cannot be interpreted safely without its unit.
+Known metadata and material/adsorptive properties are written using
+standard AIF tags. Custom isotherm, material and adsorbate properties are
+prefaced with ``_pygaps_``. Standard AIF unit tags take precedence over duplicate pyGAPS metadata.
+
+Relative-pressure points are exported as absolute pressure, calculated from
+the adsorbate and temperature, including pressure uncertainties.
+
+pyGAPS also writes loading and material bases and units and the pressure mode as
+private hints. Pass ``_parse_units=True`` to ignore these hints.
 
 For more info about AIF parsing, check out the :mod:`~pygaps.parsing.aif`
 module reference.
@@ -252,6 +259,12 @@ Currently pyGAPS includes functionality to import:
 - Micromeritics `.xls` files: ``iso = isotherm_from_commercial(path, "mic", "xl")``
 - 3P `.xlsx` report files: ``iso = isotherm_from_commercial(path, "3p", "xl")``
 - Quantachrome Raw Isotherm `.txt` files: ``iso = isotherm_from_commercial(path, "qnt", "txt-raw")``
+- AIF and NIST JSON files:
+  ``iso = isotherm_from_commercial(path, "aif", "aif")``
+  or ``iso = isotherm_from_commercial(path, "nist", "json")``.
+
+The manufacturer and format can also be guessed by omitting them, when AFP
+recognizes the file.
 
 
 .. _parsing-manual-isodb:

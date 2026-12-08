@@ -1,11 +1,10 @@
 {
-    "activation_temperature": 150.0,
     "adsorbate": "carbon dioxide",
     "comment": null,
-    "date": "2010-05-21 00:00:00",
+    "experimental_date": "2010-05-21 00:00:00",
     "file_version": "3.0",
-    "instrument": "CV",
-    "iso_type": "Calorimetrie",
+    "experimental_instrument": "CV",
+    "experimental_info": "Calorimetrie",
     "isotherm_data": [
         {
             "Enthalpy(kJ/mol)": 28.7879686051,
@@ -150,17 +149,20 @@
             "pressure": 4.440107288112509
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "percent",
     "loading_unit": null,
-    "material": "HKUST-1(Cu)",
+    "material": {
+        "sample_name": "Test",
+        "name": "HKUST-1(Cu)",
+        "activation_temperature": 150.0
+    },
     "material_basis": "mass",
-    "material_batch": "Test",
     "material_unit": null,
     "pressure_mode": "absolute",
     "pressure_unit": "atm",
     "project": null,
     "temperature": 29.850000000000023,
     "temperature_unit": "\u00b0C",
-    "user": "ADW"
+    "experimental_operator": "ADW"
 }

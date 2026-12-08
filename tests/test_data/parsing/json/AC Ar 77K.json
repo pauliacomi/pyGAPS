@@ -1,8 +1,8 @@
 {
     "adsorbate": "argon",
-    "date": "2020-06-03T00:00:00",
+    "experimental_date": "2020-06-03T00:00:00",
     "file_version": "3.0",
-    "instrument": "BEL 00218",
+    "experimental_instrument": "BEL 00218",
     "isotherm_data": [
         {
             "loading": 8.206399999999999e-05,
@@ -810,17 +810,17 @@
     "loading_basis": "molar",
     "loading_unit": "mL(STP)",
     "material": {
+        "sample_name": "aus der BOX",
         "density": 0.8,
-        "name": "AC"
+        "name": "AC",
+        "sample_mass": 0.1432,
+        "sample_mass_unit": "g"
     },
     "material_basis": "volume",
-    "material_batch": "aus der BOX",
-    "material_mass": 0.1432,
-    "material_mass_unit": "g",
     "material_unit": "cm3",
     "pressure_mode": "absolute",
     "pressure_unit": "kPa",
     "temperature": 87.0,
     "temperature_unit": "K",
-    "user": "Volodymyr"
+    "experimental_operator": "Volodymyr"
 }

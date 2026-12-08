@@ -1,9 +1,8 @@
 {
-    "activation_temperature": 200.0,
     "adsorbate": "nitrogen",
     "file_version": "3.0",
-    "instrument": "Triflex",
-    "iso_type": "Isotherme",
+    "experimental_instrument": "Triflex",
+    "experimental_info": "Isotherme",
     "isotherm_data": [
         {
             "loading": 0.45029425,
@@ -481,19 +480,20 @@
             "pressure": 98.01595661340001
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "fraction",
     "loading_unit": null,
     "material": {
+        "sample_name": "Test",
+        "activation_temperature": 200.0,
         "molar_mass": 1750.0,
         "name": "UiO-66(Zr)"
     },
     "material_basis": "molar",
-    "material_batch": "Test",
     "material_unit": null,
     "pressure_mode": "absolute",
     "pressure_unit": "mbar",
     "temperature": 77.355,
     "temperature_unit": "K",
-    "user": "PI"
+    "experimental_operator": "PI"
 }

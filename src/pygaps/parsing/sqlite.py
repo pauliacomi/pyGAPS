@@ -1134,7 +1134,7 @@ def isotherm_type_delete_db(
         kwargs['cursor'],
         'isotherm_type',
         'type',
-        iso_type,
+        experimental_info,
         'isotherm types',
         verbose,
     )

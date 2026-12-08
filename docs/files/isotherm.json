@@ -1,8 +1,11 @@
 {
     "file_version": "3.0",
 
-    "material": "HKUST-1(Cu)",
-    "material_batch": "KRICT",
+    "material": {
+        "sample_name": "KRICT",
+        "name": "HKUST-1(Cu)",
+        "activation_temperature": 150.0
+    },
     "adsorbate": "CO2",
     "temperature": 303.0,
 
@@ -14,11 +17,10 @@
     "loading_basis" : "molar",
     "loading_unit" : "mmol",
 
-    "iso_type": "calorimetry",
-    "date": "2010-05-21 00:00:00",
-    "instrument": "device1",
-    "activation_temperature": 150.0,
-    "user": "PI",
+    "experimental_info": "calorimetry",
+    "experimental_date": "2010-05-21 00:00:00",
+    "experimental_instrument": "device1",
+    "experimental_operator": "PI",
     "project": "ACRONYM",
     "comment": "a comment",
 

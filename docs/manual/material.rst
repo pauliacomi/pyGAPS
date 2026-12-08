@@ -51,13 +51,13 @@ An example of how to create a material:
 .. code:: python
 
     my_material = pygaps.Material(
-        'carbon',                   # Name
-        density=1,                  # Recognised
-        molar_mass=256,             # Recognised
-        batch='X1',                 # User specific
-        owner='Test User',          # User specific
-        form='powder',              # User specific
-        treatment='acid etching'    # User specific
+        'carbon',                           # Name
+        density=1,                          # Recognised
+        molar_mass=256,                     # Recognised
+        sample_name='X1',                   # Recognised
+        activation_summary='acid etching',  # Recognised
+        owner='Test User',                  # User specific
+        form='powder',                      # User specific
     )
 
 

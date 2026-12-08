@@ -36,12 +36,12 @@
     },
     {
         "type" : "dipole_moment",
-        "unit" : "10e18 esu cm",
+        "unit" : "10e-18 esu cm",
         "description" : "Dipole moment, if available."
     },
     {
         "type" : "quadrupole_moment",
-        "unit" : "10e26 esu cm^2",
+        "unit" : "10^-26 esu cm^2",
         "description" : "Quadrupole moment, if available."
     },
     {
@@ -66,7 +66,7 @@
     },
     {
         "type" : "surface_density",
-        "unit" : "molecules/m2",
+        "unit" : "molecules m^{-2}",
         "description" : "Surface density of molecules for some calculations (HK)."
     },
     {
@@ -106,12 +106,12 @@
     },
     {
         "type" : "gas_density",
-        "unit" : "g/cm3",
+        "unit" : "g cm^{-3}",
         "description" : "Gas phase density, WARNING: temperature dependent and usually calculated from thermodynamic backend."
     },
     {
         "type" : "liquid_density",
-        "unit" : "g/cm3",
+        "unit" : "g cm^{-3}",
         "description" : "Liquid phase density, WARNING: temperature dependent and usually calculated from thermodynamic backend."
     },
     {

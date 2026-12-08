@@ -4,9 +4,10 @@ scientific pygaps functions on real or model data.
 """
 
 from ..conftest import DATA_PATH
+from ..conftest import SHARED_DATA_PATH
 
 DATA_WHITTAKER_PATH = DATA_PATH / 'enth_whittaker'
-DATA_IAST_PATH = DATA_PATH / 'iast'
+DATA_IAST_PATH = SHARED_DATA_PATH / 'iast'
 
 DATA_IAST = {
     'CH4': {

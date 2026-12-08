@@ -3,7 +3,7 @@
     "adsorbate": "nitrogen",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "Isotherme",
+    "experimental_info": "Isotherme",
     "isotherm_data": [
         {
             "loading": 0.510281,
@@ -565,16 +565,18 @@
             "pressure": 0.0884312048252
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "molar",
     "loading_unit": "mmol",
-    "instrument": "Triflex",
-    "material": "Takeda 5A",
-    "material_batch": "Test",
+    "experimental_instrument": "Triflex",
+    "material": {
+        "sample_name": "Test",
+        "name": "Takeda 5A",
+        "activation_temperature": 200.0
+    },
     "pressure_mode": "absolute",
     "pressure_unit": "bar",
-    "activation_temperature": 200.0,
     "temperature": 77.355,
     "temperature_unit": "K",
-    "user": "PI"
+    "experimental_operator": "PI"
 }

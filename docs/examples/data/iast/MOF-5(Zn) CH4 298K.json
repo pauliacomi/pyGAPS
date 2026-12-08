@@ -3,7 +3,7 @@
     "adsorbate": "methane",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "Isotherm",
+    "experimental_info": "Isotherm",
     "isotherm_data": [
         {
             "loading": 4.30283490615e-05,
@@ -110,15 +110,17 @@
             "pressure": 150.0
         }
     ],
-    "lab": "MADIREL",
+    "citation_institution": "MADIREL",
     "loading_basis": "molar",
     "loading_unit": "mmol",
-    "material": "MOF-5(Zn)",
-    "material_batch": "Test",
+    "material": {
+        "sample_name": "Test",
+        "name": "MOF-5(Zn)",
+        "activation_temperature": 150.0
+    },
     "pressure_mode": "absolute",
     "pressure_unit": "bar",
-    "activation_temperature": 150.0,
     "temperature": 298.0,
     "temperature_unit": "K",
-    "user": "PI"
+    "experimental_operator": "PI"
 }

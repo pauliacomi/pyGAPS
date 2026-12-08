@@ -40,7 +40,7 @@ data_full_featured_aif
     _units_temperature                      "K"
     _units_pressure                         "Pa"
     _units_mass                             "g"
-    _units_molecular_weight                 "g/mol"
+    _units_molar_mass                       "g/mol"
     _units_sorbed_amount                    "mmol/g"
     _units_density                          "g/cm3"
     _units_time                             "hours"
