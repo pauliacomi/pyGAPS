@@ -1,10 +1,26 @@
 {
+    "file_version": "3.0",
     "adsorbate": "carbon dioxide",
+    "citation_institution": "MADIREL",
     "comment": null,
     "experimental_date": "2010-05-21 00:00:00",
-    "file_version": "3.0",
-    "experimental_instrument": "CV",
     "experimental_info": "Calorimetrie",
+    "experimental_instrument": "CV",
+    "experimental_operator": "ADW",
+    "material": {
+        "sample_name": "Test",
+        "name": "HKUST-1(Cu)",
+        "activation_temperature": 150.0
+    },
+    "project": null,
+    "temperature": 29.850000000000023,
+    "loading_basis": "percent",
+    "loading_unit": null,
+    "material_basis": "mass",
+    "material_unit": null,
+    "pressure_mode": "absolute",
+    "pressure_unit": "atm",
+    "temperature_unit": "\u00b0C",
     "isotherm_data": [
         {
             "Enthalpy(kJ/mol)": 28.7879686051,
@@ -148,21 +164,5 @@
             "loading": 49.287865858240856,
             "pressure": 4.440107288112509
         }
-    ],
-    "citation_institution": "MADIREL",
-    "loading_basis": "percent",
-    "loading_unit": null,
-    "material": {
-        "sample_name": "Test",
-        "name": "HKUST-1(Cu)",
-        "activation_temperature": 150.0
-    },
-    "material_basis": "mass",
-    "material_unit": null,
-    "pressure_mode": "absolute",
-    "pressure_unit": "atm",
-    "project": null,
-    "temperature": 29.850000000000023,
-    "temperature_unit": "\u00b0C",
-    "experimental_operator": "ADW"
+    ]
 }

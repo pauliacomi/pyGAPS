@@ -21,6 +21,23 @@ class TestJson:
         new_isotherm = pgp.isotherm_from_json(test_isotherm_json)
         assert basic_isotherm == new_isotherm
 
+    def test_json_key_order(self, basic_pointisotherm):
+        """File version comes first, followed by metadata, units, and data."""
+        serialized = pgp.isotherm_to_json(basic_pointisotherm, sort_keys=True)
+        document = json.loads(serialized)
+        keys = list(document)
+        data_keys = {'isotherm_data', 'isotherm_model'} & document.keys()
+        unit_keys = {key for key in document if key.endswith(('_unit', '_basis')) or key.startswith('units_') or key == 'pressure_mode'}
+        metadata_keys = document.keys() - data_keys - unit_keys - {'file_version'}
+
+        assert keys == [
+            'file_version',
+            *sorted(metadata_keys),
+            *sorted(unit_keys),
+            *sorted(data_keys),
+        ]
+        assert list(document['isotherm_data'][0]) == sorted(document['isotherm_data'][0])
+
     def test_json_iso_material(self, basic_isotherm, basic_material):
         """Test the parsing of an isotherm that has a special material to json."""
         basic_isotherm.material = basic_material
@@ -37,6 +54,7 @@ class TestJson:
     def test_json_modelisotherm(self, basic_modelisotherm):
         """Test the parsing of an ModelIsotherm to json."""
         test_isotherm_json = pgp.isotherm_to_json(basic_modelisotherm)
+        assert list(json.loads(test_isotherm_json))[-1] == 'isotherm_model'
         new_isotherm = pgp.isotherm_from_json(test_isotherm_json)
         assert basic_modelisotherm.to_dict() == new_isotherm.to_dict()
 

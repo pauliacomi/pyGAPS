@@ -1,8 +1,23 @@
 {
+    "file_version": "3.0",
     "adsorbate": "ethanol",
     "experimental_date": "2020-10-19T00:00:00",
-    "file_version": "3.0",
     "experimental_instrument": "BEL 00348",
+    "experimental_operator": "Leila",
+    "material": {
+        "name": "DUT-8",
+        "sample_name": "LA-133_DUT-8(Zn)_isp_cp_EtOH_298K",
+        "sample_mass": 0.0246,
+        "sample_mass_unit": "g"
+    },
+    "temperature": 298.0,
+    "loading_basis": "molar",
+    "loading_unit": "mL(STP)",
+    "material_basis": "mass",
+    "material_unit": "g",
+    "pressure_mode": "relative%",
+    "pressure_unit": null,
+    "temperature_unit": "K",
     "isotherm_data": [
         {
             "loading": -0.0078034,
@@ -309,20 +324,5 @@
             "pressure": 1.3393705349796998,
             "saturation_pressure": 7.7
         }
-    ],
-    "loading_basis": "molar",
-    "loading_unit": "mL(STP)",
-    "material": {
-        "name": "DUT-8",
-        "sample_name": "LA-133_DUT-8(Zn)_isp_cp_EtOH_298K",
-        "sample_mass": 0.0246,
-        "sample_mass_unit": "g"
-    },
-    "material_basis": "mass",
-    "material_unit": "g",
-    "pressure_mode": "relative%",
-    "pressure_unit": null,
-    "temperature": 298.0,
-    "temperature_unit": "K",
-    "experimental_operator": "Leila"
+    ]
 }

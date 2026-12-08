@@ -32,6 +32,8 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
     If the path is specified, the isotherm is saved as a file,
     otherwise it is returned as a string.
     Structure is inspired by the NIST format.
+    Top-level keys are ordered with ``file_version`` first, then metadata,
+    units, and data.
 
     Parameters
     ----------
@@ -69,8 +71,28 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
     elif isinstance(isotherm, ModelIsotherm):
         iso_dict["isotherm_model"] = isotherm.model.to_dict()
 
+    def _sort_json_value(value):
+        """Sort nested JSON objects while preserving the deliberately ordered root."""
+        if isinstance(value, dict):
+            return {key: _sort_json_value(value[key]) for key in sorted(value)}
+        if isinstance(value, list):
+            return [_sort_json_value(item) for item in value]
+        return value
+
+    data_keys = {'isotherm_data', 'isotherm_model'} & iso_dict.keys()
+    unit_keys = {key for key in iso_dict if key.endswith(('_unit', '_basis')) or key.startswith('units_') or key == 'pressure_mode'}
+    metadata_keys = iso_dict.keys() - data_keys - unit_keys - {'file_version'}
+    ordered_keys = (
+        ['file_version'] if 'file_version' in iso_dict else []
+    ) + [
+        key
+        for keys in (metadata_keys, unit_keys, data_keys)
+        for key in sorted(keys)
+    ]
+    iso_dict = {key: _sort_json_value(iso_dict[key]) for key in ordered_keys}
+
     args_to_json = {} if args_to_json is None else args_to_json
-    args_to_json['sort_keys'] = True  # we will sort always
+    args_to_json['sort_keys'] = False  # preserve the intentional top-level ordering
 
     if path:
         with open(path, mode='w', encoding='utf-8') as file:

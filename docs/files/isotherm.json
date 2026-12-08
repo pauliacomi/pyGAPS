@@ -1,29 +1,25 @@
 {
     "file_version": "3.0",
-
+    "adsorbate": "CO2",
+    "comment": "a comment",
+    "experimental_date": "2010-05-21 00:00:00",
+    "experimental_info": "calorimetry",
+    "experimental_instrument": "device1",
+    "experimental_operator": "PI",
     "material": {
         "sample_name": "KRICT",
         "name": "HKUST-1(Cu)",
         "activation_temperature": 150.0
     },
-    "adsorbate": "CO2",
+    "project": "ACRONYM",
     "temperature": 303.0,
-
-    "temperature_unit": "K",
-    "pressure_mode" : "absolute",
-    "pressure_unit" : "bar",
-    "material_basis" : "mass",
-    "material_unit" : "g",
     "loading_basis" : "molar",
     "loading_unit" : "mmol",
-
-    "experimental_info": "calorimetry",
-    "experimental_date": "2010-05-21 00:00:00",
-    "experimental_instrument": "device1",
-    "experimental_operator": "PI",
-    "project": "ACRONYM",
-    "comment": "a comment",
-
+    "material_basis" : "mass",
+    "material_unit" : "g",
+    "pressure_mode" : "absolute",
+    "pressure_unit" : "bar",
+    "temperature_unit": "K",
     "isotherm_data": [
         {
             "enthalpy": 28.7879686051,

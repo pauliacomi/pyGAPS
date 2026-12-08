@@ -1,7 +1,19 @@
 {
-    "adsorbate": "n-butane",
     "file_version": "3.0",
+    "adsorbate": "n-butane",
     "experimental_info": "isotherm",
+    "material": {
+        "name": "TEST",
+        "sample_name": "TB"
+    },
+    "temperature": 298.15,
+    "loading_basis": "mass",
+    "loading_unit": "g",
+    "material_basis": "mass",
+    "material_unit": "g",
+    "pressure_mode": "absolute",
+    "pressure_unit": "bar",
+    "temperature_unit": "K",
     "isotherm_data": [
         {
             "loading": 0.042312961600000004,
@@ -227,17 +239,5 @@
             "loading": 0.9440788946,
             "pressure": 2.2002
         }
-    ],
-    "loading_basis": "mass",
-    "loading_unit": "g",
-    "material": {
-        "name": "TEST",
-        "sample_name": "TB"
-    },
-    "material_basis": "mass",
-    "material_unit": "g",
-    "pressure_mode": "absolute",
-    "pressure_unit": "bar",
-    "temperature": 298.15,
-    "temperature_unit": "K"
+    ]
 }
