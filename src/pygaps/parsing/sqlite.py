@@ -856,6 +856,15 @@ def isotherm_to_db(
             f"""exist in the database. Original error:\n {err}"""
         ) from err
 
+    if isinstance(material, dict):
+        cursor.execute(
+            build_insert(
+                table='isotherm_properties',
+                to_insert=['iso_id', 'type', 'value'],
+            ),
+            {'iso_id': iso_id, 'type': '_material', 'value': json.dumps(material)},
+        )
+
     # TODO insert multiple
     # Upload the other isotherm parameters
     for key in iso_dict:
@@ -967,6 +976,10 @@ def isotherms_from_db(
             iso_params = dict(zip(row.keys(), row))
             iso_params.update({prop[1]: check_SQL_bool(prop[2]) for prop in isotherm_props if prop["iso_id"] == row['id']})
             iso_params.pop('id')
+            iso_params.pop('iso_type')
+            material = iso_params.pop('_material', None)
+            if material is not None:
+                iso_params['material'] = json.loads(material)
 
             # Generate the isotherm data/model
             if row['iso_type'] == 'pointisotherm':
@@ -1123,7 +1136,7 @@ def isotherm_type_delete_db(
 
     Parameters
     ----------
-    data_type : str
+    iso_type : str
         The type to delete.
     db_path : str, None
         Path to the database. If none is specified, internal database is used.
@@ -1134,7 +1147,7 @@ def isotherm_type_delete_db(
         kwargs['cursor'],
         'isotherm_type',
         'type',
-        experimental_info,
+        iso_type,
         'isotherm types',
         verbose,
     )

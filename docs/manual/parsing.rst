@@ -41,7 +41,7 @@ afforded by the structure. An example JSON isotherm can be found
 .. caution::
 
     The JSON format is, by definition, unsorted. Therefore, even though pyGAPS
-    sorts the keys alphabetically before returning the string, one should not
+    sorts the keys in a consistent order before returning the string, one should not
     rely on their order.
 
 The framework provides two functions for JSON parsing:
