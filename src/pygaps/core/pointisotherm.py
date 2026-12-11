@@ -191,6 +191,7 @@ class PointIsotherm(BaseIsotherm):
             except Exception as e_info:
                 raise ParameterError(e_info)
 
+        self.data_raw = self.data_raw.reset_index(drop=True)
         self.reset_interpolators()
 
     @classmethod
@@ -703,6 +704,7 @@ class PointIsotherm(BaseIsotherm):
         Pass a complete DataFrame, typically obtained from ``data()`` and edited.
         Pressure/loading column names and units are unchanged. The ``branch``
         column must explicitly identify adsorption (0) or desorption (1) points.
+        Row labels are discarded and replaced with a consecutive index.
         Invalid updates leave the current data and caches unchanged.
         """
         if not isinstance(data, pandas.DataFrame):
@@ -713,7 +715,7 @@ class PointIsotherm(BaseIsotherm):
         if not data['branch'].isin([0, 1]).all():
             raise ParameterError("Updated branch values must be 0 (adsorption) or 1 (desorption).")
 
-        self.data_raw = data.copy(deep=True)
+        self.data_raw = data.copy(deep=True).reset_index(drop=True)
         self.reset_interpolators()
 
     def pressure(

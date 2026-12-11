@@ -164,8 +164,24 @@ class TestPointIsotherm:
             **isotherm_parameters,
         )
         assert isotherm.data_raw['branch'].tolist() == expected
-        assert isotherm.data_raw.index.equals(data.index)
+        assert isotherm.data_raw.index.equals(pandas.RangeIndex(len(data)))
+        assert isotherm.data_raw['pressure'].tolist() == [3, 2, 1]
+        reference = pygaps.PointIsotherm(
+            isotherm_data=data.reset_index(drop=True),
+            pressure_key='pressure', loading_key='loading', branch=branch, **isotherm_parameters,
+        )
+        assert isotherm.iso_id == reference.iso_id
         pandas.testing.assert_frame_equal(data, original)
+
+    def test_dataframe_branch_series_is_aligned_before_index_reset(self, isotherm_parameters):
+        data = pandas.DataFrame({'pressure': [3, 2, 1], 'loading': [6, 4, 2]}, index=[10, 20, 30])
+        branch = pandas.Series([1, 0, 0], index=[30, 10, 20])
+        isotherm = pygaps.PointIsotherm(
+            isotherm_data=data, pressure_key='pressure', loading_key='loading',
+            branch=branch, **isotherm_parameters,
+        )
+        assert isotherm.data_raw['branch'].tolist() == [0, 0, 1]
+        assert isotherm.data_raw.index.equals(pandas.RangeIndex(3))
 
     def test_descending_dataframe_explicit_branch_column(self, isotherm_parameters):
         data = pandas.DataFrame({'pressure': [3, 2, 1], 'loading': [6, 4, 2], 'branch': [0, 0, 0]})
@@ -289,6 +305,15 @@ class TestPointIsotherm:
             point.update_data(edited)
         pandas.testing.assert_frame_equal(point.data_raw, before)
         assert (point.l_interpolator, point.p_interpolator) == caches
+
+    def test_update_data_resets_index_without_mutating_input(self, basic_pointisotherm):
+        point = basic_pointisotherm
+        edited = point.data().iloc[[2, 1, 1]].copy()
+        edited.index = [10, 10, 30]
+        original = edited.copy(deep=True)
+        point.update_data(edited)
+        pandas.testing.assert_frame_equal(point.data_raw, original.reset_index(drop=True))
+        pandas.testing.assert_frame_equal(edited, original)
 
     def test_isotherm_ret_data(
         self,

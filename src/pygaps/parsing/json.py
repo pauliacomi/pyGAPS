@@ -57,16 +57,12 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
 
     # Isotherm data
     if isinstance(isotherm, PointIsotherm):
-        # we turn the raw dataframe into a dictionary
-        isotherm_data_dict = isotherm.data_raw.to_dict(orient='index')
-
-        # TODO this is ugly and should be updated to integers rather than strings for the branch marker
         def process_data(value):
             """Persist the branch marker for every point."""
             value['branch'] = int(value.get('branch', 0))
             return value
 
-        iso_dict["isotherm_data"] = [process_data(v) for v in isotherm_data_dict.values()]
+        iso_dict["isotherm_data"] = [process_data(v) for v in isotherm.data_raw.to_dict(orient='records')]
 
     elif isinstance(isotherm, ModelIsotherm):
         iso_dict["isotherm_model"] = isotherm.model.to_dict()
@@ -118,10 +114,10 @@ def isotherm_from_json(
     str_or_path : str
         The isotherm in a json string format or a path
         to where one can be read.
-    loading_key : str
-        The title of the pressure data in the json provided.
-    pressure_key
-        The title of the loading data in the json provided.
+    loading_key : str, optional
+        The loading data column name. Defaults to 'loading'.
+    pressure_key : str, optional
+        The pressure data column name. Defaults to 'pressure'.
     fmt : {None, 'NIST'}, optional
         If the format is set to NIST, then the json format a specific version
         used by the NIST database of adsorbents.
