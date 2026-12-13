@@ -7,6 +7,7 @@ import pytest
 
 import pygaps
 from pygaps.parsing import sqlite as pgsql
+from pygaps.utilities.exceptions import ParsingError
 
 
 @pytest.fixture
@@ -47,3 +48,150 @@ def test_supplied_cursor_does_not_open_another_connection(database_copies, monke
         material = pygaps.Material('cursor-routing-test')
         pgsql.material_to_db(material, external, cursor=cursor)
         assert material in pgsql.materials_from_db(external, cursor=cursor)
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('registered, present', [(True, False), (False, True), (False, False)])
+def test_isotherm_autoinsert_uses_target_database(database_copies, registered, present):
+    _, external = database_copies
+    material = pygaps.Material('autoinsert-material', store=registered)
+    adsorbate = pygaps.Adsorbate('autoinsert-adsorbate', store=registered)
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material=material,
+        adsorbate=adsorbate, temperature=77, branch='ads',
+    )
+    if present:
+        with sqlite3.connect(external) as connection:
+            connection.execute('INSERT INTO materials (name) VALUES (?)', (material.name,))
+            connection.execute('INSERT INTO adsorbates (name) VALUES (?)', (adsorbate.name,))
+    materials_before = list(pygaps.MATERIAL_LIST)
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        for table, name in [('materials', material.name), ('adsorbates', adsorbate.name)]:
+            assert connection.execute(f'SELECT COUNT(*) FROM {table} WHERE name = ?', (name,)).fetchone()[0] == 1
+        assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (isotherm.iso_id,)).fetchone()[0] == 1
+    expected_materials = materials_before + ([isotherm.material] if not registered and not present else [])
+    expected_adsorbates = adsorbates_before + ([isotherm.adsorbate] if not registered and not present else [])
+    assert [id(item) for item in pygaps.MATERIAL_LIST] == [id(item) for item in expected_materials]
+    assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in expected_adsorbates]
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('disabled', ['material', 'adsorbate'])
+def test_isotherm_autoinsert_disabled_rolls_back(database_copies, disabled):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='disabled-material',
+        adsorbate='disabled-adsorbate', temperature=77, branch='ads',
+    )
+    materials_before = list(pygaps.MATERIAL_LIST)
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+    with pytest.raises(ParsingError, match=disabled):
+        pgsql.isotherm_to_db(
+            isotherm, db_path=external,
+            autoinsert_material=disabled != 'material', autoinsert_adsorbate=disabled != 'adsorbate',
+        )
+    with sqlite3.connect(external) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM materials WHERE name = ?', ('disabled-material',)).fetchone()[0] == 0
+        assert connection.execute('SELECT COUNT(*) FROM adsorbates WHERE name = ?', ('disabled-adsorbate',)).fetchone()[0] == 0
+    assert [id(item) for item in pygaps.MATERIAL_LIST] == [id(item) for item in materials_before]
+    assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]
+
+
+@pytest.mark.parsing
+def test_isotherm_autoinsert_disabled_with_existing_records(database_copies):
+    _, external = database_copies
+    with sqlite3.connect(external) as connection:
+        connection.execute("INSERT INTO materials (name) VALUES ('existing-material')")
+        connection.execute("INSERT INTO adsorbates (name) VALUES ('existing-adsorbate')")
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='existing-material',
+        adsorbate='existing-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, autoinsert_material=False, autoinsert_adsorbate=False)
+    with sqlite3.connect(external) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (isotherm.iso_id,)).fetchone()[0] == 1
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('supplied_cursor', [False, True])
+def test_isotherm_failure_rolls_back_autoinserts(database_copies, supplied_cursor):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='rollback-material',
+        adsorbate='rollback-adsorbate', temperature=77, branch='ads', bad_value=None,
+    )
+    materials_before = list(pygaps.MATERIAL_LIST)
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+    if supplied_cursor:
+        with sqlite3.connect(external) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute('PRAGMA foreign_keys = ON')
+            connection.execute("INSERT INTO materials (name) VALUES ('earlier-material')")
+            with pytest.raises(sqlite3.IntegrityError):
+                pgsql.isotherm_to_db(isotherm, db_path=external, cursor=connection.cursor())
+            connection.commit()
+    else:
+        with pytest.raises(ParsingError):
+            pgsql.isotherm_to_db(isotherm, db_path=external)
+    with sqlite3.connect(external) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM materials WHERE name = ?', ('rollback-material',)).fetchone()[0] == 0
+        assert connection.execute('SELECT COUNT(*) FROM adsorbates WHERE name = ?', ('rollback-adsorbate',)).fetchone()[0] == 0
+        assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (isotherm.iso_id,)).fetchone()[0] == 0
+        if supplied_cursor:
+            assert connection.execute("SELECT COUNT(*) FROM materials WHERE name = 'earlier-material'").fetchone()[0] == 1
+    assert [id(item) for item in pygaps.MATERIAL_LIST] == [id(item) for item in materials_before]
+    assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('commit', [False, True])
+def test_isotherm_cursor_success_remains_caller_transaction(database_copies, commit):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='cursor-material',
+        adsorbate='cursor-adsorbate', temperature=77, branch='ads',
+    )
+    materials_before = list(pygaps.MATERIAL_LIST)
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+    with sqlite3.connect(external) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute('PRAGMA foreign_keys = ON')
+        pgsql.isotherm_to_db(isotherm, db_path=external, cursor=connection.cursor())
+        assert connection.in_transaction
+        if commit:
+            connection.commit()
+        else:
+            connection.rollback()
+    with sqlite3.connect(external) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM materials WHERE name = ?', ('cursor-material',)).fetchone()[0] == int(commit)
+        assert connection.execute('SELECT COUNT(*) FROM adsorbates WHERE name = ?', ('cursor-adsorbate',)).fetchone()[0] == int(commit)
+        assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (isotherm.iso_id,)).fetchone()[0] == int(commit)
+    assert [id(item) for item in pygaps.MATERIAL_LIST] == [id(item) for item in materials_before]
+    assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]
+
+
+@pytest.mark.parsing
+def test_isotherm_commit_failure_does_not_register(database_copies, monkeypatch):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='commit-failure-material',
+        adsorbate='commit-failure-adsorbate', temperature=77, branch='ads',
+    )
+    materials_before = list(pygaps.MATERIAL_LIST)
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+    connect = sqlite3.connect
+
+    class FailingCommitConnection(sqlite3.Connection):
+        def commit(self):
+            raise sqlite3.OperationalError('commit failed')
+
+    monkeypatch.setattr(pgsql.sqlite3, 'connect', lambda path: connect(path, factory=FailingCommitConnection))
+    with pytest.raises(sqlite3.OperationalError, match='commit failed'):
+        pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with connect(external) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (isotherm.iso_id,)).fetchone()[0] == 0
+    assert [id(item) for item in pygaps.MATERIAL_LIST] == [id(item) for item in materials_before]
+    assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]

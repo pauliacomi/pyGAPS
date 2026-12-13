@@ -43,12 +43,13 @@ def with_connection(func):
         db_path = db_path if db_path else DATABASE
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
+        post_commit = []
 
         try:
             # Get a cursor object
             cursor = conn.cursor()
             cursor.execute('PRAGMA foreign_keys = ON')
-            ret = func(*args, **kwargs, cursor=cursor)
+            ret = func(*args, **kwargs, cursor=cursor, _post_commit=post_commit)
 
         except sqlite3.IntegrityError as err:
             conn.rollback()
@@ -60,11 +61,34 @@ def with_connection(func):
 
         else:
             conn.commit()
+            for registry, entity in post_commit:
+                if entity not in registry:
+                    registry.append(entity)
 
         finally:
             conn.close()
 
         return ret
+
+    return wrapper
+
+
+def _atomic_isotherm_insert(func):
+    """Keep isotherm and referenced-record inserts in one transaction."""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        cursor = kwargs['cursor']
+        if not cursor.connection.in_transaction:
+            cursor.execute('BEGIN')
+        cursor.execute('SAVEPOINT pygaps_isotherm_insert')
+        try:
+            result = func(*args, **kwargs)
+        except BaseException:
+            cursor.execute('ROLLBACK TO SAVEPOINT pygaps_isotherm_insert')
+            cursor.execute('RELEASE SAVEPOINT pygaps_isotherm_insert')
+            raise
+        cursor.execute('RELEASE SAVEPOINT pygaps_isotherm_insert')
+        return result
 
     return wrapper
 
@@ -247,10 +271,11 @@ def adsorbate_to_db(
                     raise ParsingError(f"Cannot process property {prop}: {vl}. Original error:\n{err}") from err
 
     # Add to existing list
-    if overwrite:
-        if adsorbate in ADSORBATE_LIST:
-            ADSORBATE_LIST.remove(adsorbate.name)
-    ADSORBATE_LIST.append(adsorbate)
+    if kwargs.get('_register', True):
+        if overwrite:
+            if adsorbate in ADSORBATE_LIST:
+                ADSORBATE_LIST.remove(adsorbate.name)
+        ADSORBATE_LIST.append(adsorbate)
 
     if verbose:
         # Print success
@@ -565,11 +590,11 @@ def material_to_db(
                     raise ParsingError(f"Cannot process property {prop}: {vl}. Original error:\n{err}") from err
 
     # Add to existing list
-    if overwrite:
-        if material in MATERIAL_LIST:
-            MATERIAL_LIST.remove(material.name)
-
-    MATERIAL_LIST.append(material)
+    if kwargs.get('_register', True):
+        if overwrite:
+            if material in MATERIAL_LIST:
+                MATERIAL_LIST.remove(material.name)
+        MATERIAL_LIST.append(material)
 
     if verbose:
         # Print success
@@ -783,6 +808,7 @@ def material_property_type_delete_db(
 
 
 @with_connection
+@_atomic_isotherm_insert
 def isotherm_to_db(
     isotherm: "BaseIsotherm | PointIsotherm | ModelIsotherm",
     db_path: str = None,
@@ -813,13 +839,19 @@ def isotherm_to_db(
         Extra information printed to console.
     """
     cursor = kwargs['cursor']
-    # Checks
-    if autoinsert_material:
-        if isotherm.material not in MATERIAL_LIST:
-            material_to_db(isotherm.material, db_path=db_path, cursor=cursor)
-    if autoinsert_adsorbate:
-        if isotherm.adsorbate not in ADSORBATE_LIST:
-            adsorbate_to_db(isotherm.adsorbate, db_path=db_path, cursor=cursor)
+    for table, entity, enabled, insert, registry in (
+        ('materials', isotherm.material, autoinsert_material, material_to_db, MATERIAL_LIST),
+        ('adsorbates', isotherm.adsorbate, autoinsert_adsorbate, adsorbate_to_db, ADSORBATE_LIST),
+    ):
+        existing = cursor.execute(
+            build_select(table=table, to_select=['id'], where=['name']), {'name': entity.name},
+        ).fetchone()
+        if existing is None:
+            if not enabled:
+                raise ParsingError(f"{table[:-1].capitalize()} '{entity.name}' is not in the target database and autoinsert is disabled.")
+            insert(entity, db_path=db_path, cursor=cursor, verbose=False, _register=False)
+            if '_post_commit' in kwargs:
+                kwargs['_post_commit'].append((registry, entity))
 
     # The isotherm is going to be inserted into the database
     # Build upload dict
