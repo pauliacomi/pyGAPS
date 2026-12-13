@@ -108,6 +108,7 @@ PRAGMA_ISOTHERM_PROPERTIES = """
         `iso_id`        INTEGER     NOT NULL,
         `type`          TEXT        NOT NULL,
         `value`         REAL        NOT NULL,
+        `value_json`    TEXT,
 
         FOREIGN KEY(`iso_id`)       REFERENCES `isotherms`(`id`)
     );

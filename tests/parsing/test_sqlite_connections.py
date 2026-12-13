@@ -195,3 +195,67 @@ def test_isotherm_commit_failure_does_not_register(database_copies, monkeypatch)
         assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (isotherm.iso_id,)).fetchone()[0] == 0
     assert [id(item) for item in pygaps.MATERIAL_LIST] == [id(item) for item in materials_before]
     assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]
+
+
+@pytest.mark.parsing
+def test_isotherm_metadata_round_trips_types(database_copies):
+    _, external = database_copies
+    metadata = {
+        'sample_code': '001', 'text_bool': 'TRUE', 'text_false': 'FALSE',
+        'flag': True, 'disabled': False, 'count': 1, 'measurement': 1.0,
+    }
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='metadata-material',
+        adsorbate='metadata-adsorbate', temperature=77, branch='ads', **metadata,
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    for key, value in metadata.items():
+        assert restored.properties[key] == value
+        assert type(restored.properties[key]) is type(value)
+    assert restored.iso_id == isotherm.iso_id
+
+
+@pytest.mark.parsing
+def test_legacy_isotherm_metadata_migration(database_copies):
+    _, external = database_copies
+    legacy = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='legacy-material',
+        adsorbate='legacy-adsorbate', temperature=77, branch='ads', sample_code='001', label='TRUE',
+    )
+    pgsql.isotherm_to_db(legacy, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        connection.execute('ALTER TABLE isotherm_properties DROP COLUMN value_json')
+
+    def read_legacy():
+        return pgsql.isotherms_from_db(criteria={'id': legacy.iso_id}, db_path=external, verbose=False)[0]
+
+    assert read_legacy().properties['sample_code'] == 1.0
+    assert read_legacy().properties['label'] is True
+    new = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='legacy-material',
+        adsorbate='legacy-adsorbate', temperature=78, branch='ads', sample_code='001', label='TRUE',
+    )
+    with pytest.raises(ParsingError, match='migration'):
+        pgsql.isotherm_to_db(new, db_path=external, verbose=False)
+
+    pgsql.migrate_db(db_path=external)
+    pgsql.migrate_db(db_path=external)
+    assert read_legacy().properties['sample_code'] == 1.0
+    assert read_legacy().properties['label'] is True
+    pgsql.isotherm_to_db(new, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': new.iso_id}, db_path=external, verbose=False)[0]
+    assert restored.properties['sample_code'] == '001'
+    assert restored.properties['label'] == 'TRUE'
+    assert restored.iso_id == new.iso_id
+
+
+@pytest.mark.parsing
+def test_isotherm_metadata_migration_with_cursor_can_roll_back(database_copies):
+    _, external = database_copies
+    with sqlite3.connect(external) as connection:
+        connection.execute('ALTER TABLE isotherm_properties DROP COLUMN value_json')
+        pgsql.migrate_db(cursor=connection.cursor())
+        assert connection.in_transaction
+        connection.rollback()
+        assert 'value_json' not in [row[1] for row in connection.execute('PRAGMA table_info(isotherm_properties)')]

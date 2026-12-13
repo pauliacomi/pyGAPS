@@ -96,6 +96,24 @@ def _atomic_isotherm_insert(func):
 # ---------------------- General functions
 
 
+def _has_isotherm_value_json(cursor: sqlite3.Cursor) -> bool:
+    return any(row[1] == 'value_json' for row in cursor.execute('PRAGMA table_info(isotherm_properties)'))
+
+
+@with_connection
+def migrate_db(db_path: str = None, **kwargs: dict):
+    """Migrate an existing database to the current schema.
+
+    Existing isotherm metadata is not changed; its original types may already be lost.
+    A supplied cursor leaves commit or rollback to the caller.
+    """
+    cursor = kwargs['cursor']
+    if not _has_isotherm_value_json(cursor):
+        if not cursor.connection.in_transaction:
+            cursor.execute('BEGIN')
+        cursor.execute('ALTER TABLE isotherm_properties ADD COLUMN value_json TEXT')
+
+
 def _upload_one_all_columns(
     cursor: sqlite3.Cursor,
     table_name: str,
@@ -839,6 +857,11 @@ def isotherm_to_db(
         Extra information printed to console.
     """
     cursor = kwargs['cursor']
+    if not _has_isotherm_value_json(cursor):
+        raise ParsingError(
+            "The database needs an isotherm metadata migration. "
+            "Call pygaps.parsing.sqlite.migrate_db(db_path=...) before writing isotherms."
+        )
     for table, entity, enabled, insert, registry in (
         ('materials', isotherm.material, autoinsert_material, material_to_db, MATERIAL_LIST),
         ('adsorbates', isotherm.adsorbate, autoinsert_adsorbate, adsorbate_to_db, ADSORBATE_LIST),
@@ -904,14 +927,18 @@ def isotherm_to_db(
         val = iso_dict[key]
         if key == 'pressure_unit' and val is None and isotherm.pressure_mode.startswith('relative'):
             continue
+        try:
+            value_json = json.dumps(val)
+        except (TypeError, ValueError) as err:
+            raise ParsingError(f"Cannot serialize isotherm property '{key}' as JSON: {err}") from err
         if isinstance(val, bool):
             val = 'TRUE' if val else 'FALSE'
         cursor.execute(
             build_insert(
                 table='isotherm_properties',
-                to_insert=['iso_id', 'type', 'value'],
+                to_insert=['iso_id', 'type', 'value', 'value_json'],
             ),
-            {'iso_id': iso_id, 'type': key, 'value': val},
+            {'iso_id': iso_id, 'type': key, 'value': val, 'value_json': value_json},
         )
 
     # Then, the isotherm data/model will be uploaded into the data table
@@ -983,13 +1010,14 @@ def isotherms_from_db(
 
     isotherms = []
     alldata = cursor.fetchall()
+    has_value_json = _has_isotherm_value_json(cursor)
 
     for rows in grouped(alldata, 100):  # we are taking 100 isotherms at a time
         ids = tuple(row['id'] for row in rows)
 
         # Get isotherm properties from database
         cursor.execute(
-            f"""SELECT iso_id, type, value FROM "isotherm_properties"
+            f"""SELECT iso_id, type, value{', value_json' if has_value_json else ''} FROM "isotherm_properties"
                 WHERE iso_id IN ({','.join('?' * len(ids))});""",
             ids,
         )
@@ -1006,7 +1034,11 @@ def isotherms_from_db(
         for row in rows:
             # Generate the isotherm parameters dictionary
             iso_params = dict(zip(row.keys(), row))
-            iso_params.update({prop[1]: check_SQL_bool(prop[2]) for prop in isotherm_props if prop["iso_id"] == row['id']})
+            iso_params.update({
+                prop['type']: json.loads(prop['value_json']) if has_value_json and prop['value_json'] is not None
+                else check_SQL_bool(prop['value'])
+                for prop in isotherm_props if prop['iso_id'] == row['id']
+            })
             iso_params.pop('id')
             iso_params.pop('iso_type')
             material = iso_params.pop('_material', None)

@@ -104,3 +104,12 @@ An empty database can instead be created as follows:
 
 Back up a user-owned database regularly. Copying an existing database into an
 already-used path can replace that file; check the destination before copying.
+
+Existing databases can be updated to the new format using the migration function:
+
+.. code-block:: python
+
+    from pygaps.parsing.sqlite import migrate_db
+
+    migrate_db(db_path=db_path)
+
