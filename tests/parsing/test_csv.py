@@ -2,9 +2,6 @@
 
 import csv
 import json
-from io import StringIO
-
-import numpy
 import pandas
 import pytest
 
@@ -15,6 +12,18 @@ from pygaps.utilities.string_utilities import _to_string
 
 from .conftest import DATA_CSV
 from .conftest import DATA_JSON
+
+SCHEMA_V5_CSV = (
+    'file_version,5.0\nmaterial,"""carbon"""\nadsorbate,"""nitrogen"""\n'
+    'temperature,77\ndata:[pressure,loading,branch,(otherdata)]\n'
+    '_pygaps_data_json:1\n'
+    '{"count":{"dtype":"Int64","special":[[1,"pandas.NA",null]]},'
+    '"note":{"dtype":"object","special":[[1,"pandas.NA",null]]},'
+    '"sample_code":{"dtype":"object","special":[]}}\n'
+    'pressure,loading,branch,count,note,sample_code\n'
+    '1,2,ads,1,null,"""001"""\n'
+    '2,3,ads,null,null,"""002"""\n'
+)
 
 
 @pytest.mark.parsing
@@ -138,15 +147,11 @@ class TestCSV:
         assert csv.field_size_limit() == limit
 
     @pytest.mark.parametrize('separator', [',', ';'])
-    def test_csv_supplementary_data_types(self, separator):
+    def test_csv_supplementary_data_uses_csv_inference(self, separator):
         data = pandas.DataFrame({
-            'pressure': [1, 2, 3, 4],
-            'loading': [2, 3, 4, 5],
-            'sample_code': pandas.Series(['001', '', 'NA', 'TRUE'], dtype=object),
-            'mixed': pandas.Series(['001', 1, True, None], dtype=object),
-            'missing': pandas.Series([None, float('nan'), pandas.NA, 'None'], dtype=object),
-            'count': pandas.Series([1, None, 3, 4], dtype='Int64'),
-            'flag': pandas.Series([True, False, None, True], dtype='boolean'),
+            'pressure': [1, 2], 'loading': [2, 3],
+            'sample_code': ['001', '002'],
+            'measurement': [0.5, 1.5], 'note': ['a,b', 'quoted "value"'],
         })
         isotherm = pygaps.PointIsotherm(
             isotherm_data=data, pressure_key='pressure', loading_key='loading',
@@ -154,67 +159,37 @@ class TestCSV:
         )
         before = isotherm.data_raw.copy(deep=True)
         text = pgp.isotherm_to_csv(isotherm, separator=separator)
-        assert '"""001"""' in text
+        assert '_pygaps_data_json:1' not in text
+        assert '001' in text
         restored = pgp.isotherm_from_csv(text, separator=separator)
-        pandas.testing.assert_frame_equal(restored.data_raw, before)
         pandas.testing.assert_frame_equal(isotherm.data_raw, before)
-        assert restored.data_raw['mixed'].tolist() == ['001', 1, True, None]
-        assert restored.data_raw['missing'][0] is None
-        assert numpy.isnan(restored.data_raw['missing'][1])
-        assert restored.data_raw['missing'][2] is pandas.NA
-        assert restored.iso_id == isotherm.iso_id
+        assert restored.data_raw['sample_code'].tolist() == [1, 2]
+        assert restored.data_raw['measurement'].tolist() == [0.5, 1.5]
+        assert restored.data_raw['note'].tolist() == ['a,b', 'quoted "value"']
 
-    def test_csv_supplementary_dtypes_and_nested_data(self):
-        data = pandas.DataFrame({
-            'pressure': [1, 2, 3], 'loading': [2, 3, 4],
-            'category': pandas.Categorical(['low', 'high', None], categories=['low', 'high', 'unused'], ordered=True),
-            'float32': pandas.Series([0.5, 1.0, 1.5], dtype='float32'),
-            'numpy_values': pandas.Series([numpy.int32(1), numpy.float32('nan'), '001'], dtype=object),
-            'nested': pandas.Series([['001', 1], {'label': 'TRUE'}, None], dtype=object),
-            'text': pandas.Series(['001', None, 'TRUE'], dtype='string'),
-            'date': pandas.to_datetime(['2024-01-01', None, '2024-03-01']),
-        })
-        isotherm = pygaps.PointIsotherm(
-            isotherm_data=data, pressure_key='pressure', loading_key='loading',
-            material='carbon', adsorbate='nitrogen', temperature=77, branch='ads',
-        )
-        restored = pgp.isotherm_from_csv(pgp.isotherm_to_csv(isotherm))
-        pandas.testing.assert_frame_equal(restored.data_raw, isotherm.data_raw)
-        assert isinstance(restored.data_raw['numpy_values'][0], numpy.int32)
-        assert isinstance(restored.data_raw['numpy_values'][1], numpy.float32)
-        assert restored.iso_id == isotherm.iso_id
+    def test_csv_schema_v5_remains_readable(self):
+        restored = pgp.isotherm_from_csv(SCHEMA_V5_CSV)
+        assert restored.data_raw['sample_code'].tolist() == ['001', '002']
+        assert restored.data_raw['note'][0] is None
+        assert restored.data_raw['note'][1] is pandas.NA
+        assert str(restored.data_raw['count'].dtype) == 'Int64'
+        assert restored.data_raw['count'][1] is pandas.NA
 
-    def test_csv_supplementary_data_invalid_json(self, basic_pointisotherm):
-        basic_pointisotherm.data_raw['sample_code'] = ['001'] * len(basic_pointisotherm.data_raw)
-        text = pgp.isotherm_to_csv(basic_pointisotherm)
-        text = text.replace('"""001"""', 'not-json', 1)
+    def test_csv_supplementary_data_invalid_json(self):
+        text = SCHEMA_V5_CSV.replace('"""001"""', 'not-json', 1)
         with pytest.raises(ParsingError, match='sample_code'):
             pgp.isotherm_from_csv(text)
 
-    def test_csv_supplementary_data_invalid_schema(self, basic_pointisotherm):
-        basic_pointisotherm.data_raw['sample_code'] = ['001'] * len(basic_pointisotherm.data_raw)
-        text = pgp.isotherm_to_csv(basic_pointisotherm)
-        prefix, remainder = text.split('_pygaps_data_json:1\n', 1)
+    def test_csv_supplementary_data_invalid_schema(self):
+        prefix, remainder = SCHEMA_V5_CSV.split('_pygaps_data_json:1\n', 1)
         _, body = remainder.split('\n', 1)
         with pytest.raises(ParsingError, match='schema'):
             pgp.isotherm_from_csv(prefix + '_pygaps_data_json:1\n{}\n' + body)
 
-    def test_csv_supplementary_data_invalid_dtype_value(self, basic_pointisotherm):
-        basic_pointisotherm.data_raw['count'] = 1
-        text = pgp.isotherm_to_csv(basic_pointisotherm)
-        prefix, remainder = text.split('_pygaps_data_json:1\n', 1)
-        schema, body = remainder.split('\n', 1)
-        rows = list(csv.reader(StringIO(body)))
-        rows[1][rows[0].index('count')] = '1.5'
-        output = StringIO()
-        csv.writer(output, lineterminator='\n').writerows(rows)
+    def test_csv_supplementary_data_invalid_dtype_value(self):
+        text = SCHEMA_V5_CSV.replace('1,2,ads,1,null,', '1,2,ads,1.5,null,')
         with pytest.raises(ParsingError, match='count'):
-            pgp.isotherm_from_csv(prefix + '_pygaps_data_json:1\n' + schema + '\n' + output.getvalue())
-
-    def test_csv_supplementary_data_unsupported_value(self, basic_pointisotherm):
-        basic_pointisotherm.data_raw['tuples'] = [(1, 2)] * len(basic_pointisotherm.data_raw)
-        with pytest.raises(ParsingError, match='tuples'):
-            pgp.isotherm_to_csv(basic_pointisotherm)
+            pgp.isotherm_from_csv(text)
 
     def test_csv_v5_without_data_schema_remains_readable(self):
         text = (

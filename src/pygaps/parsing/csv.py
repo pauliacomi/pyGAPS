@@ -31,71 +31,6 @@ _csv_field_limit_lock = threading.Lock()
 _data_schema_marker = '_pygaps_data_json:1'
 
 
-def _json_data_value(value):
-    """Convert supported point-data values to JSON without losing their types."""
-    if isinstance(value, numpy.generic):
-        value = value.item()
-    if value is None or type(value) in (str, bool, int, float):
-        return value
-    if isinstance(value, list):
-        return [_json_data_value(item) for item in value]
-    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
-        return {key: _json_data_value(item) for key, item in value.items()}
-    raise TypeError(f"unsupported value of type {type(value).__name__}")
-
-
-def _dtype_name(dtype):
-    if isinstance(dtype, pandas.StringDtype) and str(dtype) == 'string':
-        return f'string[{dtype.storage}]'
-    return str(dtype)
-
-
-def _encode_supplementary_data(data, keys):
-    schema = {}
-    for key in keys:
-        if not isinstance(key, str):
-            raise ParsingError(f"CSV supplementary column names must be strings: {key!r}")
-        column = data[key]
-        dtype = column.dtype
-        spec = {'dtype': _dtype_name(dtype), 'special': []}
-        if isinstance(dtype, pandas.CategoricalDtype):
-            try:
-                spec['categories'] = _json_data_value(dtype.categories.tolist())
-                spec['categories_dtype'] = _dtype_name(dtype.categories.dtype)
-                spec['ordered'] = dtype.ordered
-                json.dumps(spec['categories'], allow_nan=False)
-            except (TypeError, ValueError) as err:
-                raise ParsingError(f"Cannot serialize categories for CSV column '{key}': {err}") from err
-        encoded = []
-        for index, value in enumerate(column):
-            try:
-                special = None
-                if value is pandas.NA:
-                    special = ('pandas.NA', None)
-                elif value is pandas.NaT:
-                    special = ('pandas.NaT', None)
-                elif isinstance(value, pandas.Timestamp):
-                    special = ('timestamp', value.isoformat())
-                elif isinstance(value, pandas.Timedelta):
-                    special = ('timedelta', value.isoformat())
-                elif isinstance(value, numpy.generic) and dtype == object:
-                    scalar = _json_data_value(value)
-                    if isinstance(scalar, float) and not math.isfinite(scalar):
-                        scalar = 'nan' if math.isnan(scalar) else ('inf' if scalar > 0 else '-inf')
-                    special = ('numpy', [value.dtype.str, scalar])
-                elif isinstance(value, (float, numpy.floating)) and not math.isfinite(value):
-                    special = ('float', 'nan' if math.isnan(value) else ('inf' if value > 0 else '-inf'))
-                if special is not None:
-                    spec['special'].append([index, *special])
-                    value = None
-                encoded.append(json.dumps(_json_data_value(value), allow_nan=False))
-            except (TypeError, ValueError) as err:
-                raise ParsingError(f"Cannot serialize CSV column '{key}' at row {index}: {err}") from err
-        schema[key] = spec
-        data[key] = encoded
-    return schema
-
-
 def _same_data_value(left, right):
     if type(left) is not type(right):
         return False
@@ -235,12 +170,9 @@ def isotherm_to_csv(isotherm, path=None, separator=','):
     if isinstance(isotherm, PointIsotherm):
         # We get data and replace adsorption terminology
         data = isotherm.data_raw.round(_PARSER_PRECISION).copy()
-        schema = _encode_supplementary_data(data, isotherm.other_keys)
         data['branch'] = data['branch'].replace(0, 'ads').replace(1, 'des')
 
         output.write('data:[pressure,loading,branch,(otherdata)]\n')
-        output.write(_data_schema_marker + '\n')
-        output.write(json.dumps(schema, allow_nan=False) + '\n')
         data.to_csv(output, sep=separator, index=False, header=True)
 
     elif isinstance(isotherm, ModelIsotherm):
