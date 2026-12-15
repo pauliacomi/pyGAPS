@@ -57,12 +57,6 @@ keyword: for example, ``material_to_db(material, db_path=my_db)``. If
 ``db_path`` is omitted, the packaged database is used. A complete list of
 methods can be found in the :mod:`~pygaps.parsing.sqlite` reference.
 
-Supplementary point-data columns support common NumPy integer, floating-point,
-and boolean dtypes, which are preserved when reading newly saved records. Other
-column types may be inferred on import. Columns containing only ``None`` or
-unsupported values such as ``pandas.NA`` cannot be saved.
-Older pyGAPS versions ignore the NumPy dtype information.
-
 
 .. _sqlite-manual-examples:
 
