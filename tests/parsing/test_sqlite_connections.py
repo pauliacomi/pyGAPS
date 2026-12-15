@@ -119,9 +119,15 @@ def test_isotherm_autoinsert_disabled_with_existing_records(database_copies):
 @pytest.mark.parametrize('supplied_cursor', [False, True])
 def test_isotherm_failure_rolls_back_autoinserts(database_copies, supplied_cursor):
     _, external = database_copies
+    with sqlite3.connect(external) as connection:
+        connection.execute("""
+            CREATE TRIGGER reject_bad_value BEFORE INSERT ON isotherm_properties
+            WHEN NEW.type = 'bad_value'
+            BEGIN SELECT RAISE(ABORT, 'rejected test property'); END
+        """)
     isotherm = pygaps.PointIsotherm(
         pressure=[1, 2], loading=[1, 2], material='rollback-material',
-        adsorbate='rollback-adsorbate', temperature=77, branch='ads', bad_value=None,
+        adsorbate='rollback-adsorbate', temperature=77, branch='ads', bad_value='failure',
     )
     materials_before = list(pygaps.MATERIAL_LIST)
     adsorbates_before = list(pygaps.ADSORBATE_LIST)
@@ -203,16 +209,39 @@ def test_isotherm_metadata_round_trips_types(database_copies):
     metadata = {
         'sample_code': '001', 'text_bool': 'TRUE', 'text_false': 'FALSE',
         'flag': True, 'disabled': False, 'count': 1, 'measurement': 1.0,
+        'missing': None, 'literal_null': 'null',
     }
     isotherm = pygaps.PointIsotherm(
         pressure=[1, 2], loading=[1, 2], material='metadata-material',
         adsorbate='metadata-adsorbate', temperature=77, branch='ads', **metadata,
     )
     pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        rows = connection.execute(
+            "SELECT type, value, value_json FROM isotherm_properties "
+            "WHERE iso_id = ? AND type IN ('missing', 'literal_null')",
+            (isotherm.iso_id,),
+        ).fetchall()
+    assert {key: (value, encoded) for key, value, encoded in rows} == {
+        'missing': ('null', 'null'), 'literal_null': ('null', '"null"'),
+    }
     restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
     for key, value in metadata.items():
         assert restored.properties[key] == value
         assert type(restored.properties[key]) is type(value)
+    assert restored.iso_id == isotherm.iso_id
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('fixture', ['basic_isotherm', 'basic_modelisotherm'])
+def test_isotherm_none_metadata_round_trip(database_copies, request, fixture):
+    _, external = database_copies
+    isotherm = request.getfixturevalue(fixture)
+    isotherm.properties['missing'] = None
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    assert 'missing' in restored.properties
+    assert restored.properties['missing'] is None
     assert restored.iso_id == isotherm.iso_id
 
 
@@ -234,7 +263,7 @@ def test_legacy_isotherm_metadata_migration(database_copies):
     assert read_legacy().properties['label'] is True
     new = pygaps.PointIsotherm(
         pressure=[1, 2], loading=[1, 2], material='legacy-material',
-        adsorbate='legacy-adsorbate', temperature=78, branch='ads', sample_code='001', label='TRUE',
+        adsorbate='legacy-adsorbate', temperature=78, branch='ads', sample_code='001', label='TRUE', missing=None,
     )
     with pytest.raises(ParsingError, match='migration'):
         pgsql.isotherm_to_db(new, db_path=external, verbose=False)
@@ -247,6 +276,7 @@ def test_legacy_isotherm_metadata_migration(database_copies):
     restored = pgsql.isotherms_from_db(criteria={'id': new.iso_id}, db_path=external, verbose=False)[0]
     assert restored.properties['sample_code'] == '001'
     assert restored.properties['label'] == 'TRUE'
+    assert 'missing' in restored.properties and restored.properties['missing'] is None
     assert restored.iso_id == new.iso_id
 
 

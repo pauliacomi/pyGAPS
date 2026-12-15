@@ -931,7 +931,9 @@ def isotherm_to_db(
             value_json = json.dumps(val)
         except (TypeError, ValueError) as err:
             raise ParsingError(f"Cannot serialize isotherm property '{key}' as JSON: {err}") from err
-        if isinstance(val, bool):
+        if val is None:
+            val = 'null'  # Legacy value is NOT NULL; value_json retains the type.
+        elif isinstance(val, bool):
             val = 'TRUE' if val else 'FALSE'
         cursor.execute(
             build_insert(
