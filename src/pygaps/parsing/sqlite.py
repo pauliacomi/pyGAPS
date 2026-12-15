@@ -1078,11 +1078,9 @@ def isotherms_from_db(
     Parameters
     ----------
     criteria : dict, None
-        Dictionary of isotherm parameters on which to filter database from
-        base parameters ('material', 'adsorbate', 'temperature', 'type').
-        For example {'material': 'm1', 'temperature': '77'}. Parameters
-        must exist for the filtering to take place otherwise all
-        results are returned.
+        Equality filters for the isotherms table. Supported keys are 'id',
+        'iso_type', 'material', 'adsorbate', and 'temperature'. For example,
+        {'material': 'm1', 'temperature': 77}. Unknown keys raise ParsingError.
     db_path : str, None
         Path to the database. If none is specified, internal database is used.
     verbose : bool
@@ -1097,6 +1095,10 @@ def isotherms_from_db(
 
     # Default value
     criteria = dict(criteria) if criteria else {}
+    allowed_criteria = {'id', 'iso_type', *BaseIsotherm._required_params}
+    for key in criteria:
+        if key not in allowed_criteria:
+            raise ParsingError(f"Invalid isotherm filter {key!r}. Supported filters: {', '.join(sorted(allowed_criteria))}.")
     if 'id' in criteria:
         criteria['id'] = _resolve_isotherm_id(cursor, criteria['id'])
 

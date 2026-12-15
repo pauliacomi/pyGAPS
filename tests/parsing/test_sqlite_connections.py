@@ -124,6 +124,33 @@ def test_supplied_cursor_does_not_open_another_connection(database_copies, monke
 
 
 @pytest.mark.parsing
+@pytest.mark.parametrize('key', ['unknown', 'type', 'material OR 1 = 1 -- ', 'material; DROP TABLE isotherms; --', 1])
+def test_isotherm_filter_rejects_invalid_keys(database_copies, key):
+    _, external = database_copies
+    with pytest.raises(ParsingError, match='Invalid isotherm filter'):
+        pgsql.isotherms_from_db(criteria={key: 'missing'}, db_path=external, verbose=False)
+
+
+@pytest.mark.parsing
+def test_isotherm_filter_accepts_supported_columns_and_parameterizes_values(database_copies):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[1, 2], material='filter-material',
+        adsorbate='filter-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    criteria = {
+        'id': isotherm.iso_id, 'iso_type': 'pointisotherm', 'material': 'filter-material',
+        'adsorbate': 'filter-adsorbate', 'temperature': 77,
+    }
+    results = pgsql.isotherms_from_db(criteria=criteria, db_path=external, verbose=False)
+    assert [result.iso_id for result in results] == [isotherm.iso_id]
+    assert not pgsql.isotherms_from_db(
+        criteria={'material': "filter-material' OR 1 = 1 --"}, db_path=external, verbose=False,
+    )
+
+
+@pytest.mark.parsing
 @pytest.mark.parametrize('registered, present', [(True, False), (False, True), (False, False)])
 def test_isotherm_autoinsert_uses_target_database(database_copies, registered, present):
     _, external = database_copies
