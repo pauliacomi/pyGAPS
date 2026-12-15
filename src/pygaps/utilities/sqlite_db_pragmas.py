@@ -87,7 +87,7 @@ PRAGMA_ISOTHERM_TYPE = """
 PRAGMA_ISOTHERM_PROPERTIES = """
     CREATE TABLE "isotherm_properties" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-        `iso_id`        INTEGER     NOT NULL,
+        `iso_id`        TEXT        NOT NULL,
         `type`          TEXT        NOT NULL,
         `value`         REAL        NOT NULL,
         `value_json`    TEXT,
@@ -99,7 +99,7 @@ PRAGMA_ISOTHERM_PROPERTIES = """
 PRAGMA_ISOTHERM_DATA = """
     CREATE TABLE "isotherm_data" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-        `iso_id`        INTEGER     NOT NULL,
+        `iso_id`        TEXT        NOT NULL,
         `type`          TEXT        NOT NULL,
         `dtype`         TEXT        NOT NULL,
         `data`          BLOB        NOT NULL,
@@ -121,4 +121,6 @@ PRAGMAS = [
     PRAGMA_ISOTHERMS,
     PRAGMA_ISOTHERM_PROPERTIES,
     PRAGMA_ISOTHERM_DATA,
+    'CREATE INDEX idx_isotherm_properties_iso_id ON isotherm_properties(iso_id)',
+    'CREATE INDEX idx_isotherm_data_iso_id ON isotherm_data(iso_id)',
 ]

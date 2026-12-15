@@ -1,5 +1,6 @@
 """Independent regression tests for SQLite connection routing."""
 
+import re
 import shutil
 import sqlite3
 
@@ -22,6 +23,213 @@ def database_copies(tmp_path, monkeypatch):
         shutil.copyfile(pygaps.DATABASE, path)
     monkeypatch.setattr(pgsql, 'DATABASE', default)
     return default, external
+
+
+@pytest.fixture
+def legacy_child_database(tmp_path):
+    path = tmp_path / 'legacy-child.db'
+    sqlite_db_creator.db_create(path)
+    with sqlite3.connect(path) as connection:
+        for table in ('isotherm_properties', 'isotherm_data'):
+            sql = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).fetchone()[0]
+            legacy_sql, replacements = re.subn(r'(`iso_id`\s+)(TEXT|INTEGER)', r'\1INTEGER', sql, count=1)
+            assert replacements == 1
+            connection.execute(f'DROP TABLE "{table}"')
+            connection.execute(legacy_sql)
+    return path
+
+
+def _assert_isotherm_child_schema(connection):
+    for table in ('isotherm_properties', 'isotherm_data'):
+        columns = {row[1]: row[2] for row in connection.execute(f'PRAGMA table_info("{table}")')}
+        assert columns['iso_id'] == 'TEXT'
+        plan = connection.execute(f'EXPLAIN QUERY PLAN SELECT * FROM "{table}" WHERE iso_id = ?', ('test',)).fetchall()
+        assert any('SEARCH' in row[3] and 'INDEX' in row[3] for row in plan)
+
+
+@pytest.mark.parsing
+def test_packaged_database_uses_text_isotherm_references_and_indexes():
+    with sqlite3.connect(pygaps.DATABASE.resolve().as_uri() + '?mode=ro', uri=True) as connection:
+        _assert_isotherm_child_schema(connection)
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('migrated', [False, True])
+def test_database_uses_text_isotherm_references_and_indexes(tmp_path, legacy_child_database, migrated):
+    if migrated:
+        path = legacy_child_database
+        pgsql.migrate_db(db_path=path)
+    else:
+        path = tmp_path / 'new-child-schema.db'
+        sqlite_db_creator.db_create(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute('PRAGMA foreign_keys = ON')
+        _assert_isotherm_child_schema(connection)
+        connection.execute("INSERT INTO materials (name) VALUES ('schema-material')")
+        adsorbate = connection.execute('SELECT name FROM adsorbates LIMIT 1').fetchone()[0]
+        iso_id = '00000000000000000000000000000001'
+        connection.execute(
+            'INSERT INTO isotherms (id, iso_type, material, adsorbate, temperature) VALUES (?, ?, ?, ?, ?)',
+            (iso_id, 'pointisotherm', 'schema-material', adsorbate, 77),
+        )
+        connection.execute(
+            "INSERT INTO isotherm_properties (iso_id, type, value) VALUES (?, 'test', 'value')",
+            (iso_id,),
+        )
+        connection.execute(
+            "INSERT INTO isotherm_data (iso_id, type, dtype, data) VALUES (?, 'pressure', 'float', '[1]')",
+            (iso_id,),
+        )
+        assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+@pytest.mark.parsing
+def test_migrate_child_schema_preserves_data_and_schema_objects(legacy_child_database):
+    path = legacy_child_database
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2],
+        loading=[2, 3],
+        material='schema-migration',
+        adsorbate='nitrogen',
+        temperature=77,
+        branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=path, verbose=False)
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE isotherm_data ADD COLUMN note TEXT DEFAULT 'kept'")
+        connection.execute('CREATE INDEX custom_data_type ON isotherm_data(type)')
+        connection.execute('CREATE TABLE data_audit (iso_id TEXT)')
+        connection.execute(
+            'CREATE TRIGGER custom_data_trigger AFTER INSERT ON isotherm_data BEGIN INSERT INTO data_audit VALUES (NEW.iso_id); END'
+        )
+        connection.execute('CREATE VIEW custom_data_view AS SELECT iso_id, note FROM isotherm_data')
+        connection.execute(
+            "INSERT INTO isotherm_data (id, iso_id, type, dtype, data) VALUES (500, ?, 'temporary', 'int', '[]')",
+            (isotherm.iso_id,),
+        )
+        connection.execute('DELETE FROM isotherm_data WHERE id = 500')
+        connection.execute(
+            "INSERT INTO isotherm_properties (id, iso_id, type, value) VALUES (700, ?, 'temporary', 1)",
+            (isotherm.iso_id,),
+        )
+        connection.execute('DELETE FROM isotherm_properties WHERE id = 700')
+        before = {
+            table: connection.execute(f'SELECT * FROM "{table}" ORDER BY id').fetchall()
+            for table in ('isotherm_properties', 'isotherm_data')
+        }
+    pgsql.migrate_db(db_path=path)
+    pgsql.migrate_db(db_path=path)
+    assert pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=path, verbose=False)
+    with sqlite3.connect(path) as connection:
+        connection.execute('PRAGMA foreign_keys = ON')
+        _assert_isotherm_child_schema(connection)
+        for table, rows in before.items():
+            assert connection.execute(f'SELECT * FROM "{table}" ORDER BY id').fetchall() == rows
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name = 'custom_data_type'").fetchone()
+        assert connection.execute('SELECT COUNT(*) FROM custom_data_view').fetchone()[0] == len(before['isotherm_data'])
+        connection.execute(
+            "INSERT INTO isotherm_data (iso_id, type, dtype, data) VALUES (?, 'new', 'int', '[]')",
+            (isotherm.iso_id,),
+        )
+        connection.execute(
+            "INSERT INTO isotherm_properties (iso_id, type, value) VALUES (?, 'new', 1)",
+            (isotherm.iso_id,),
+        )
+        assert connection.execute('SELECT MAX(id) FROM isotherm_data').fetchone()[0] > 500
+        assert connection.execute('SELECT MAX(id) FROM isotherm_properties').fetchone()[0] > 700
+        assert connection.execute('SELECT COUNT(*) FROM data_audit').fetchone()[0] == 2
+        assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('legacy_alter', [0, 1])
+def test_migrate_child_schema_cursor_can_roll_back(legacy_child_database, legacy_alter):
+    with sqlite3.connect(legacy_child_database) as connection:
+        connection.execute('PRAGMA foreign_keys = ON')
+        connection.execute(f'PRAGMA legacy_alter_table = {legacy_alter}')
+        pgsql.migrate_db(cursor=connection.cursor())
+        _assert_isotherm_child_schema(connection)
+        assert connection.execute('PRAGMA legacy_alter_table').fetchone()[0] == legacy_alter
+        connection.rollback()
+        for table in ('isotherm_properties', 'isotherm_data'):
+            assert dict((row[1], row[2]) for row in connection.execute(f'PRAGMA table_info("{table}")'))['iso_id'] == 'INTEGER'
+            indexes = [row[1] for row in connection.execute(f'PRAGMA index_list("{table}")')]
+            assert f'idx_{table}_iso_id' not in indexes
+
+
+@pytest.mark.parsing
+def test_migrate_child_schema_recovers_exact_numeric_reference(legacy_child_database):
+    with sqlite3.connect(legacy_child_database) as connection:
+        connection.execute("INSERT INTO materials (name) VALUES ('numeric-reference')")
+        adsorbate = connection.execute('SELECT name FROM adsorbates LIMIT 1').fetchone()[0]
+        connection.execute(
+            'INSERT INTO isotherms (id, iso_type, material, adsorbate, temperature) VALUES (?, ?, ?, ?, ?)',
+            ('1', 'isotherm', 'numeric-reference', adsorbate, 77),
+        )
+        connection.execute(
+            "INSERT INTO isotherm_data (iso_id, type, dtype, data) VALUES ('1', 'pressure', 'int', '[]')",
+        )
+        assert connection.execute('SELECT iso_id FROM isotherm_data').fetchone()[0] == 1
+    pgsql.migrate_db(db_path=legacy_child_database)
+    with sqlite3.connect(legacy_child_database) as connection:
+        assert connection.execute('SELECT iso_id, typeof(iso_id) FROM isotherm_data').fetchone() == ('1', 'text')
+        assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+@pytest.mark.parsing
+def test_migrate_child_schema_rejects_unrecoverable_reference(legacy_child_database):
+    with sqlite3.connect(legacy_child_database) as connection:
+        connection.execute("INSERT INTO materials (name) VALUES ('unrecoverable')")
+        adsorbate = connection.execute('SELECT name FROM adsorbates LIMIT 1').fetchone()[0]
+        iso_id = '00000000000000000000000000000001'
+        connection.execute(
+            'INSERT INTO isotherms (id, iso_type, material, adsorbate, temperature) VALUES (?, ?, ?, ?, ?)',
+            (iso_id, 'isotherm', 'unrecoverable', adsorbate, 77),
+        )
+        connection.execute(
+            "INSERT INTO isotherm_data (iso_id, type, dtype, data) VALUES (?, 'pressure', 'int', '[]')",
+            (iso_id,),
+        )
+    with pytest.raises(ParsingError, match='reference'):
+        pgsql.migrate_db(db_path=legacy_child_database)
+    with sqlite3.connect(legacy_child_database) as connection:
+        assert connection.execute('SELECT iso_id FROM isotherm_data').fetchone()[0] == 1
+        assert dict((row[1], row[2]) for row in connection.execute('PRAGMA table_info(isotherm_data)'))['iso_id'] == 'INTEGER'
+
+
+@pytest.mark.parsing
+def test_migrate_child_schema_rejects_incoming_foreign_keys(legacy_child_database):
+    with sqlite3.connect(legacy_child_database) as connection:
+        connection.execute('CREATE TABLE dependent (data_id INTEGER REFERENCES isotherm_data(id) ON DELETE CASCADE)')
+    with pytest.raises(ParsingError, match='dependent'):
+        pgsql.migrate_db(db_path=legacy_child_database)
+    with sqlite3.connect(legacy_child_database) as connection:
+        assert dict((row[1], row[2]) for row in connection.execute('PRAGMA table_info(isotherm_data)'))['iso_id'] == 'INTEGER'
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('definition', ['type', 'iso_id COLLATE NOCASE'])
+def test_migrate_child_schema_rejects_conflicting_index(legacy_child_database, definition):
+    with sqlite3.connect(legacy_child_database) as connection:
+        connection.execute(f'CREATE INDEX idx_isotherm_data_iso_id ON isotherm_data({definition})')
+    with pytest.raises(ParsingError, match='does not'):
+        pgsql.migrate_db(db_path=legacy_child_database)
+    with sqlite3.connect(legacy_child_database) as connection:
+        assert connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_isotherm_data_iso_id'").fetchone()
+        assert dict((row[1], row[2]) for row in connection.execute('PRAGMA table_info(isotherm_data)'))['iso_id'] == 'INTEGER'
+
+
+@pytest.mark.parsing
+def test_migrate_child_schema_rejects_temporary_trigger(legacy_child_database):
+    with sqlite3.connect(legacy_child_database) as connection:
+        connection.execute('CREATE TEMP TRIGGER temp_data_trigger AFTER INSERT ON main.isotherm_data BEGIN SELECT 1; END')
+        with pytest.raises(ParsingError, match='temp_data_trigger'):
+            pgsql.migrate_db(cursor=connection.cursor())
+        assert connection.execute("SELECT 1 FROM sqlite_temp_master WHERE name = 'temp_data_trigger'").fetchone()
+        assert dict((row[1], row[2]) for row in connection.execute('PRAGMA table_info(isotherm_data)'))['iso_id'] == 'INTEGER'
 
 
 @pytest.mark.parsing
@@ -445,7 +653,8 @@ def test_point_identity_migration_failure_is_atomic(database_copies, bad_id):
 
 
 @pytest.mark.parsing
-def test_point_identity_migration_cursor_can_roll_back(database_copies):
+@pytest.mark.parametrize('migration', ['migrate_db', 'migrate_isotherm_ids'])
+def test_point_identity_migration_cursor_can_roll_back(database_copies, migration):
     _, external = database_copies
     isotherm = pygaps.PointIsotherm(
         pressure=[1, 2], loading=[2, 3], material='migration-rollback-material',
@@ -458,15 +667,17 @@ def test_point_identity_migration_cursor_can_roll_back(database_copies):
             connection.execute(f'UPDATE {table} SET {field} = ? WHERE {field} = ?', (old_id, isotherm.iso_id))
     with sqlite3.connect(external) as connection:
         connection.execute('PRAGMA foreign_keys = ON')
-        pgsql.migrate_db(cursor=connection.cursor())
+        getattr(pgsql, migration)(cursor=connection.cursor())
         assert connection.in_transaction
         connection.rollback()
         assert connection.execute('SELECT id FROM isotherms').fetchone()[0] == old_id
+    getattr(pgsql, migration)(db_path=external)
+    assert pgsql.isotherms_from_db(criteria={'id': old_id}, db_path=external, verbose=False)[0].iso_id == isotherm.iso_id
 
 
 @pytest.mark.parsing
-def test_point_identity_migration_failure_preserves_caller_transaction(database_copies):
-    _, external = database_copies
+def test_point_identity_migration_failure_preserves_caller_transaction(legacy_child_database):
+    external = legacy_child_database
     isotherm = pygaps.PointIsotherm(
         pressure=[1, 2], loading=[2, 3], material='migration-savepoint-material',
         adsorbate='migration-savepoint-adsorbate', temperature=77, branch='ads',
@@ -488,12 +699,34 @@ def test_point_identity_migration_failure_preserves_caller_transaction(database_
             pgsql.migrate_db(cursor=connection.cursor())
         assert connection.execute('SELECT id FROM isotherms').fetchone()[0] == old_id
         assert 'value_json' not in [row[1] for row in connection.execute('PRAGMA table_info(isotherm_properties)')]
+        for table in ('isotherm_properties', 'isotherm_data'):
+            assert dict((row[1], row[2]) for row in connection.execute(f'PRAGMA table_info("{table}")'))['iso_id'] == 'INTEGER'
         assert not connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'isotherm_id_aliases'"
         ).fetchone()
         connection.commit()
     with sqlite3.connect(external) as connection:
         assert connection.execute("SELECT COUNT(*) FROM materials WHERE name = 'before-migration'").fetchone()[0] == 1
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize(
+    'pressure_mode, pressure',
+    [('relative', [0.2, 0.65]), ('relative%', [20.0, 65.0])],
+)
+def test_isotherm_relative_pressure_round_trip(database_copies, pressure_mode, pressure):
+    _, external = database_copies
+    original = pygaps.PointIsotherm(
+        pressure=pressure, loading=[1.0, 2.0], material='relative-pressure-material',
+        adsorbate='nitrogen', temperature=77, pressure_mode=pressure_mode, branch='ads',
+    )
+    assert original.pressure_unit is None
+    pgsql.isotherm_to_db(original, db_path=external, verbose=False)
+    restored, = pgsql.isotherms_from_db(criteria={'id': original.iso_id}, db_path=external, verbose=False)
+    assert restored.pressure_mode == pressure_mode
+    assert restored.pressure_unit is None
+    pandas.testing.assert_frame_equal(restored.data_raw, original.data_raw)
+    assert restored.iso_id == original.iso_id
 
 
 @pytest.mark.parsing

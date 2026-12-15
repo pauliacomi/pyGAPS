@@ -18,6 +18,9 @@ from pygaps.data import ADSORBATE_LIST
 from pygaps.data import DATABASE
 from pygaps.data import MATERIAL_LIST
 from pygaps.modelling import model_from_dict
+from pygaps.parsing.sqlite_migrations import _has_isotherm_value_json
+from pygaps.parsing.sqlite_migrations import _migrate_db
+from pygaps.parsing.sqlite_migrations import _migrate_isotherm_ids
 from pygaps.utilities.exceptions import ParsingError
 from pygaps.utilities.hashgen import isotherm_to_hash
 from pygaps.utilities.python_utilities import grouped
@@ -101,36 +104,17 @@ def _atomic_isotherm_insert(func):
 # ---------------------- General functions
 
 
-def _has_isotherm_value_json(cursor: sqlite3.Cursor) -> bool:
-    return any(row[1] == 'value_json' for row in cursor.execute('PRAGMA table_info(isotherm_properties)'))
-
-
 @with_connection
 def migrate_db(db_path: str = None, **kwargs: dict):
     """Migrate the database schema and point-isotherm IDs.
 
     Add JSON metadata storage without changing existing values, whose original
-    types may already be lost. Migrate reproducible legacy point-isotherm IDs
-    and retain aliases for old lookups. Both steps are atomic: an unreproducible
-    or colliding ID rolls back the migration. A supplied cursor leaves commit
-    or rollback to the caller.
+    types may already be lost. Align child reference types and add retrieval
+    indexes. Migrate reproducible legacy point-isotherm IDs and retain aliases
+    for old lookups. All steps are atomic. A supplied cursor leaves commit or
+    rollback to the caller.
     """
-    cursor = kwargs['cursor']
-    if not cursor.connection.in_transaction:
-        cursor.execute('BEGIN')
-    # Keep both migrations atomic without discarding earlier caller changes.
-    cursor.execute('SAVEPOINT pygaps_db_migration')
-    try:
-        # Add typed metadata storage; legacy rows remain unchanged.
-        if not _has_isotherm_value_json(cursor):
-            cursor.execute('ALTER TABLE isotherm_properties ADD COLUMN value_json TEXT')
-        # Upgrade point IDs and preserve legacy ID aliases.
-        migrate_isotherm_ids(cursor=cursor)
-        cursor.execute('RELEASE SAVEPOINT pygaps_db_migration')
-    except BaseException:
-        cursor.execute('ROLLBACK TO SAVEPOINT pygaps_db_migration')
-        cursor.execute('RELEASE SAVEPOINT pygaps_db_migration')
-        raise
+    _migrate_db(kwargs['cursor'], migrate_isotherm_ids)
 
 
 def _resolve_isotherm_id(cursor: sqlite3.Cursor, iso_id: str) -> str:
@@ -152,45 +136,7 @@ def migrate_isotherm_ids(db_path: str = None, **kwargs: dict):
     Records whose original IDs cannot be reproduced cause the entire migration
     to fail. A supplied cursor leaves commit or rollback to the caller.
     """
-    cursor = kwargs['cursor'].connection.cursor()
-    cursor.row_factory = sqlite3.Row
-    if not cursor.connection.in_transaction:
-        cursor.execute('BEGIN')
-    cursor.execute('SAVEPOINT pygaps_id_migration')
-    try:
-        cursor.execute(
-            'CREATE TABLE IF NOT EXISTS isotherm_id_aliases '
-            '(old_id TEXT PRIMARY KEY, iso_id TEXT NOT NULL REFERENCES isotherms(id))'
-        )
-        rows = cursor.execute("SELECT id FROM isotherms WHERE iso_type = 'pointisotherm'").fetchall()
-        existing_ids = {row['id'] for row in cursor.execute('SELECT id FROM isotherms')}
-        aliases = {row['old_id'] for row in cursor.execute('SELECT old_id FROM isotherm_id_aliases')}
-        changes = []
-        targets = set()
-        for row in rows:
-            old_id = row['id']
-            isotherm = isotherms_from_db(criteria={'id': old_id}, cursor=cursor, verbose=False)[0]
-            new_id = isotherm.iso_id
-            if old_id == new_id:
-                continue
-            if old_id != isotherm_to_hash(isotherm, version=1):
-                raise ParsingError(f"Cannot reproduce legacy isotherm ID '{old_id}'; migration aborted.")
-            if new_id in existing_ids or new_id in aliases or new_id in targets or old_id in aliases:
-                raise ParsingError(f"Isotherm ID collision while migrating '{old_id}' to '{new_id}'.")
-            changes.append((old_id, new_id))
-            targets.add(new_id)
-
-        cursor.execute('PRAGMA defer_foreign_keys = ON')
-        for old_id, new_id in changes:
-            cursor.execute('UPDATE isotherms SET id = ? WHERE id = ?', (new_id, old_id))
-            cursor.execute('UPDATE isotherm_properties SET iso_id = ? WHERE iso_id = ?', (new_id, old_id))
-            cursor.execute('UPDATE isotherm_data SET iso_id = ? WHERE iso_id = ?', (new_id, old_id))
-            cursor.execute('INSERT INTO isotherm_id_aliases (old_id, iso_id) VALUES (?, ?)', (old_id, new_id))
-        cursor.execute('RELEASE SAVEPOINT pygaps_id_migration')
-    except BaseException:
-        cursor.execute('ROLLBACK TO SAVEPOINT pygaps_id_migration')
-        cursor.execute('RELEASE SAVEPOINT pygaps_id_migration')
-        raise
+    _migrate_isotherm_ids(kwargs['cursor'], isotherms_from_db)
 
 
 def _upload_one_all_columns(
