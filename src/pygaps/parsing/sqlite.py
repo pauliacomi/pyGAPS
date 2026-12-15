@@ -5,6 +5,7 @@ import inspect
 import json
 import sqlite3
 
+import numpy
 import pandas
 
 from pygaps import logger
@@ -961,8 +962,19 @@ def isotherm_to_db(
         )
         # Update or insert other fields:
         for key in isotherm.other_keys:
-            dtype = find_SQL_python_type(isotherm.other_data(key)[0])
-            data = json.dumps(isotherm.other_data(key).tolist())
+            column = isotherm.other_data(key)
+            values = column.tolist()
+            values = [value.item() if isinstance(value, numpy.generic) else value for value in values]
+            representative = next((value for value in values if value is not None), None)
+            if representative is None:
+                raise ParsingError(f"Cannot determine the type of empty or all-None supplementary column '{key}'.")
+            try:
+                dtype = find_SQL_python_type(representative)
+                data = json.dumps(values)
+            except (ParsingError, TypeError, ValueError, OverflowError) as err:
+                raise ParsingError(f"Cannot serialize supplementary column '{key}': {err}") from err
+            if isinstance(column, numpy.ndarray) and column.dtype.kind in 'biuf':
+                dtype = f'numpy:{column.dtype.str}'
             cursor.execute(sql_insert, {'iso_id': iso_id, 'type': key, 'dtype': dtype, 'data': data})
 
     elif isinstance(isotherm, ModelIsotherm):
@@ -1052,6 +1064,16 @@ def isotherms_from_db(
                 iso_data = pandas.DataFrame(
                     {data["type"]: json.loads(data["data"]) for data in isotherm_data if data["iso_id"] == row['id']}
                 )
+                for data in isotherm_data:
+                    if data['iso_id'] != row['id'] or not data['dtype'].startswith('numpy:'):
+                        continue
+                    try:
+                        dtype = numpy.dtype(data['dtype'][len('numpy:'):])
+                        if dtype.kind not in 'biuf':
+                            raise ValueError(f"Unsupported NumPy dtype {dtype}")
+                        iso_data[data['type']] = iso_data[data['type']].astype(dtype)
+                    except (TypeError, ValueError, OverflowError) as err:
+                        raise ParsingError(f"Cannot restore supplementary column '{data['type']}': {err}") from err
 
                 # build isotherm object
                 isotherms.append(PointIsotherm(isotherm_data=iso_data, pressure_key="pressure", loading_key="loading", **iso_params))

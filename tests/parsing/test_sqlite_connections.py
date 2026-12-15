@@ -3,6 +3,8 @@
 import shutil
 import sqlite3
 
+import numpy
+import pandas
 import pytest
 
 import pygaps
@@ -300,6 +302,128 @@ def test_isotherm_metadata_round_trips_types(database_copies):
         assert restored.properties[key] == value
         assert type(restored.properties[key]) is type(value)
     assert restored.iso_id == isotherm.iso_id
+
+
+@pytest.mark.parsing
+def test_isotherm_numpy_supplementary_data_round_trip(database_copies):
+    _, external = database_copies
+    data = pandas.DataFrame({
+        'pressure': [1, 2, 3], 'loading': [2, 3, 4],
+        'count': numpy.array([1, 2, 3], dtype=numpy.int64),
+        'measurement': numpy.array([0.1, 1.5, 2.5], dtype=numpy.float32),
+        'enabled': numpy.array([True, False, True], dtype=numpy.bool_),
+        'object_values': pandas.Series([numpy.int64(1), None, numpy.int64(3)], dtype=object),
+    })
+    isotherm = pygaps.PointIsotherm(
+        isotherm_data=data, pressure_key='pressure', loading_key='loading',
+        material='numpy-material', adsorbate='numpy-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    assert restored.data_raw['count'].tolist() == [1, 2, 3]
+    assert restored.data_raw['enabled'].tolist() == [True, False, True]
+    assert restored.data_raw['measurement'].tolist() == data['measurement'].tolist()
+    assert restored.data_raw['object_values'][0] == 1
+    assert pandas.isna(restored.data_raw['object_values'][1])
+    assert restored.data_raw['object_values'][2] == 3
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize(
+    'dtype, values',
+    [
+        (numpy.int32, [1, 2]), (numpy.int64, [1, 2]), (numpy.uint32, [1, 2]),
+        (numpy.float32, [0.1, 0.2]), (numpy.float64, [0.1, 0.2]),
+        (numpy.bool_, [True, False]),
+    ],
+)
+def test_isotherm_numpy_supplementary_dtype_preserves_identity(database_copies, dtype, values):
+    _, external = database_copies
+    data = pandas.DataFrame({
+        'pressure': [1, 2], 'loading': [2, 3], 'measurement': numpy.array(values, dtype=dtype),
+    })
+    isotherm = pygaps.PointIsotherm(
+        isotherm_data=data, pressure_key='pressure', loading_key='loading',
+        material='numpy-dtype-material', adsorbate='numpy-dtype-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    pandas.testing.assert_frame_equal(restored.data_raw, isotherm.data_raw)
+    assert restored.iso_id == isotherm.iso_id
+
+
+@pytest.mark.parsing
+def test_isotherm_invalid_numpy_dtype_is_rejected(database_copies):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[2, 3], material='invalid-dtype-material',
+        adsorbate='invalid-dtype-adsorbate', temperature=77, branch='ads',
+    )
+    isotherm.data_raw['measurement'] = numpy.array([1, 2], dtype=numpy.int32)
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        connection.execute(
+            "UPDATE isotherm_data SET dtype = 'numpy:object' WHERE iso_id = ? AND type = 'measurement'",
+            (isotherm.iso_id,),
+        )
+    with pytest.raises(ParsingError, match='measurement'):
+        pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)
+
+
+@pytest.mark.parsing
+def test_isotherm_legacy_supplementary_dtype_remains_readable(database_copies):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[2, 3], material='legacy-dtype-material',
+        adsorbate='legacy-dtype-adsorbate', temperature=77, branch='ads',
+    )
+    isotherm.data_raw['measurement'] = [0.1, 0.2]
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        connection.execute(
+            "UPDATE isotherm_data SET dtype = 'float' WHERE iso_id = ? AND type = 'measurement'",
+            (isotherm.iso_id,),
+        )
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    assert restored.data_raw['measurement'].tolist() == [0.1, 0.2]
+    assert restored.iso_id == isotherm.iso_id
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('values', [[None, numpy.int64(2)], [numpy.nan, 2.0]])
+def test_isotherm_supplementary_data_with_missing_first_value(database_copies, values):
+    _, external = database_copies
+    data = pandas.DataFrame({
+        'pressure': [1, 2], 'loading': [2, 3],
+        'measurement': pandas.Series(values, dtype=object),
+    })
+    isotherm = pygaps.PointIsotherm(
+        isotherm_data=data, pressure_key='pressure', loading_key='loading',
+        material='missing-data-material', adsorbate='missing-data-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    assert pandas.isna(restored.data_raw['measurement'][0])
+    assert restored.data_raw['measurement'][1] == 2
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('values', [[None, None], [1, pandas.NA]])
+def test_isotherm_supplementary_data_rejects_unsupported_values(database_copies, values):
+    _, external = database_copies
+    data = pandas.DataFrame({
+        'pressure': [1, 2], 'loading': [2, 3],
+        'measurement': pandas.Series(values, dtype=object),
+    })
+    isotherm = pygaps.PointIsotherm(
+        isotherm_data=data, pressure_key='pressure', loading_key='loading',
+        material='invalid-data-material', adsorbate='invalid-data-adsorbate', temperature=77, branch='ads',
+    )
+    with pytest.raises(ParsingError, match='measurement'):
+        pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM materials WHERE name = 'invalid-data-material'").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM adsorbates WHERE name = 'invalid-data-adsorbate'").fetchone()[0] == 0
 
 
 @pytest.mark.parsing
