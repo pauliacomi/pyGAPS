@@ -1,5 +1,7 @@
 """Tests relating to the Isotherm class."""
 
+import hashlib
+import json
 from copy import deepcopy
 
 import numpy
@@ -115,6 +117,27 @@ class TestBaseIsotherm:
         assert iso_id != basic_isotherm.iso_id
         basic_isotherm.temperature = 0
         assert iso_id != basic_isotherm.iso_id
+
+    def test_isotherm_id_normalizes_nested_numpy_metadata(self, basic_isotherm):
+        basic_isotherm.properties['measurement'] = {
+            'count': numpy.int64(42), 'values': [numpy.float32(0.5), numpy.bool_(True)],
+        }
+        first_id = basic_isotherm.iso_id
+        assert basic_isotherm.iso_id == first_id
+        assert isinstance(basic_isotherm.properties['measurement']['count'], numpy.int64)
+        basic_isotherm.properties['measurement'] = {'count': 42, 'values': [0.5, True]}
+        assert basic_isotherm.iso_id == first_id
+
+    def test_isotherm_id_keeps_existing_serializable_values_compatible(self, basic_isotherm):
+        basic_isotherm.properties['measurement'] = numpy.float64(0.1)
+        old_json = json.dumps(basic_isotherm.to_dict(), sort_keys=True)
+        assert basic_isotherm.iso_id == hashlib.md5(old_json.encode('utf-8')).hexdigest()
+
+    @pytest.mark.parametrize('value', [numpy.array([1, 2]), numpy.datetime64('2020-01-01', 'ns')])
+    def test_isotherm_id_rejects_unsupported_numpy_metadata(self, basic_isotherm, value):
+        basic_isotherm.properties['measurement'] = value
+        with pytest.raises(TypeError, match='not JSON serializable'):
+            _ = basic_isotherm.iso_id
 
     @pytest.mark.parametrize('missing_param', BaseIsotherm._required_params)
     def test_isotherm_miss_param(self, isotherm_parameters, missing_param):

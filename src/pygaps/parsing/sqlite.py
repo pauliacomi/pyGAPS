@@ -21,6 +21,7 @@ from pygaps.modelling import model_from_dict
 from pygaps.utilities.exceptions import ParsingError
 from pygaps.utilities.hashgen import isotherm_to_hash
 from pygaps.utilities.python_utilities import grouped
+from pygaps.utilities.python_utilities import numpy_json_default
 from pygaps.utilities.sqlite_utilities import build_delete
 from pygaps.utilities.sqlite_utilities import build_insert
 from pygaps.utilities.sqlite_utilities import build_select
@@ -361,6 +362,8 @@ def adsorbate_to_db(
                 val = [val]
 
             for vl in val:
+                if isinstance(vl, numpy.generic):
+                    vl = numpy_json_default(vl)
                 try:
                     cursor.execute(sql_insert, {'ads_id': ads_id, 'type': prop, 'value': vl})
                 except sqlite3.InterfaceError as err:
@@ -677,6 +680,8 @@ def material_to_db(
                 val = [val]
 
             for vl in val:
+                if isinstance(vl, numpy.generic):
+                    vl = numpy_json_default(vl)
                 try:
                     cursor.execute(sql_insert, {'mat_id': mat_id, 'type': prop, 'value': vl})
                 except sqlite3.InterfaceError as err:
@@ -997,7 +1002,7 @@ def isotherm_to_db(
             table='isotherm_properties',
             to_insert=['iso_id', 'type', 'value'],
         ),
-        {'iso_id': iso_id, 'type': '_material', 'value': json.dumps(isotherm.material.to_dict())},
+        {'iso_id': iso_id, 'type': '_material', 'value': json.dumps(isotherm.material.to_dict(), default=numpy_json_default)},
     )
 
     # TODO insert multiple
@@ -1008,13 +1013,18 @@ def isotherm_to_db(
         if key == 'pressure_unit' and val is None and isotherm.pressure_mode.startswith('relative'):
             continue
         try:
-            value_json = json.dumps(val)
+            value_json = json.dumps(val, default=numpy_json_default)
         except (TypeError, ValueError) as err:
             raise ParsingError(f"Cannot serialize isotherm property '{key}' as JSON: {err}") from err
+        val = json.loads(value_json)
         if val is None:
             val = 'null'  # Legacy value is NOT NULL; value_json retains the type.
         elif isinstance(val, bool):
             val = 'TRUE' if val else 'FALSE'
+        elif isinstance(val, (dict, list)):
+            val = value_json
+        elif isinstance(val, int) and not -(2**63) <= val < 2**63:
+            val = f'json:{value_json}'
         cursor.execute(
             build_insert(
                 table='isotherm_properties',

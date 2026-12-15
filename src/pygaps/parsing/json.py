@@ -21,6 +21,7 @@ from pygaps.units.converter_mode import _MOLAR_UNITS
 from pygaps.units.converter_mode import _PRESSURE_UNITS
 from pygaps.units.converter_mode import _VOLUME_UNITS
 from pygaps.utilities.exceptions import ParsingError
+from pygaps.utilities.python_utilities import numpy_json_default
 
 _parser_version = "3.1"
 
@@ -89,6 +90,8 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
 
     args_to_json = {} if args_to_json is None else args_to_json
     args_to_json['sort_keys'] = False  # preserve the intentional top-level ordering
+    if args_to_json.get('cls') is None:
+        args_to_json.setdefault('default', numpy_json_default)
 
     if path:
         with open(path, mode='w', encoding='utf-8') as file:

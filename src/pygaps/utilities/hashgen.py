@@ -6,6 +6,7 @@ import json
 from pandas.util import hash_pandas_object
 
 import pygaps
+from pygaps.utilities.python_utilities import numpy_json_default
 
 
 def isotherm_to_hash(isotherm, version=2):
@@ -58,6 +59,6 @@ def isotherm_to_hash(isotherm, version=2):
     elif isinstance(isotherm, pygaps.ModelIsotherm):
         raw_dict["data_hash"] = isotherm.model.to_dict()
 
-    md_hasher = hashlib.md5(json.dumps(raw_dict, sort_keys=True).encode('utf-8'))
+    md_hasher = hashlib.md5(json.dumps(raw_dict, sort_keys=True, default=numpy_json_default).encode('utf-8'))
 
     return md_hasher.hexdigest()

@@ -36,6 +36,7 @@ from pygaps.utilities.exceptions import ParameterError
 from pygaps.utilities.exceptions import ParsingError
 from pygaps.utilities.exceptions import pgError
 from pygaps.utilities.pandas_utilities import try_numeric
+from pygaps.utilities.python_utilities import normalize_numpy_scalars
 
 # AIF versions
 
@@ -225,7 +226,7 @@ def _isotherm_to_parser(isotherm: BaseIsotherm, version: str):
     #
     # First work on generating the metadata
     # Convert the isotherm object into a dictionary - good starting point.
-    meta = isotherm.to_dict()
+    meta = normalize_numpy_scalars(isotherm.to_dict())
 
     # Reject user properties that would be mistaken for generated markers.
     for key in meta:
@@ -368,7 +369,7 @@ def _flatten_adsorbate(meta: dict, isotherm: BaseIsotherm):
     for key, value in isotherm.adsorbate.properties.items():
         if key in defaults and value == defaults[key]:
             continue
-        meta[f"adsorbate_{key}"] = value
+        meta[f"adsorbate_{key}"] = normalize_numpy_scalars(value)
 
 
 def _flatten_section(iso_dict, section="material"):

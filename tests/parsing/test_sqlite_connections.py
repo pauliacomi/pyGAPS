@@ -526,6 +526,50 @@ def test_isotherm_metadata_round_trips_types(database_copies):
 
 
 @pytest.mark.parsing
+@pytest.mark.parametrize('fixture', ['basic_isotherm', 'basic_pointisotherm', 'basic_modelisotherm'])
+def test_isotherm_numpy_metadata_round_trip(database_copies, request, fixture):
+    _, external = database_copies
+    isotherm = request.getfixturevalue(fixture)
+    isotherm.properties.update({
+        'sample_count': numpy.int64(42),
+        'large_count': numpy.uint64(2**63 + 5),
+        'enabled': numpy.bool_(True),
+        'measurement': numpy.float32(0.1),
+        'details': {'counts': [numpy.int32(2), numpy.uint64(3)], 'enabled': numpy.bool_(False)},
+    })
+    iso_id = isotherm.iso_id
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    restored = pgsql.isotherms_from_db(criteria={'id': iso_id}, db_path=external, verbose=False)[0]
+    assert restored.properties['sample_count'] == 42
+    assert type(restored.properties['sample_count']) is int
+    assert restored.properties['large_count'] == 2**63 + 5
+    assert restored.properties['enabled'] is True
+    assert restored.properties['measurement'] == float(numpy.float32(0.1))
+    assert restored.properties['details'] == {'counts': [2, 3], 'enabled': False}
+    assert restored.iso_id == iso_id
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('kind', ['material', 'adsorbate'])
+def test_autoinsert_numpy_entity_property(database_copies, kind):
+    _, external = database_copies
+    material = pygaps.Material('numpy-property-material')
+    adsorbate = pygaps.Adsorbate('numpy-property-adsorbate')
+    entity = material if kind == 'material' else adsorbate
+    entity.properties['sample_count'] = numpy.int64(42)
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[2, 3], material=material,
+        adsorbate=adsorbate, temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    reader = pgsql.materials_from_db if kind == 'material' else pgsql.adsorbates_from_db
+    restored_entity = next(item for item in reader(db_path=external, verbose=False) if item.name == entity.name)
+    assert restored_entity.properties['sample_count'] == 42
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    assert restored.iso_id == isotherm.iso_id
+
+
+@pytest.mark.parsing
 def test_isotherm_numpy_supplementary_data_round_trip(database_copies):
     _, external = database_copies
     data = pandas.DataFrame({

@@ -22,6 +22,7 @@ from pygaps.core.pointisotherm import PointIsotherm
 from pygaps.modelling import model_from_dict
 from pygaps.parsing import _PARSER_PRECISION
 from pygaps.utilities.exceptions import ParsingError
+from pygaps.utilities.python_utilities import numpy_json_default
 from pygaps.utilities.string_utilities import _from_list
 from pygaps.utilities.string_utilities import _to_string
 from pygaps.utilities.string_utilities import cast_string
@@ -162,7 +163,7 @@ def isotherm_to_csv(isotherm, path=None, separator=','):
     # dictionary items
     for key, value in iso_dict.items():
         try:
-            encoded = json.dumps(value)
+            encoded = json.dumps(value, default=numpy_json_default)
         except (TypeError, ValueError) as err:
             raise ParsingError(f"Cannot serialize CSV metadata '{key}' as JSON: {err}") from err
         writer.writerow([key, encoded])

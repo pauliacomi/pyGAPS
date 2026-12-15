@@ -2,6 +2,7 @@
 
 import json
 
+import numpy
 import pandas
 import pytest
 
@@ -22,6 +23,24 @@ class TestJson:
         test_isotherm_json = pgp.isotherm_to_json(basic_isotherm)
         new_isotherm = pgp.isotherm_from_json(test_isotherm_json)
         assert basic_isotherm == new_isotherm
+
+    @pytest.mark.parametrize('format_name', ['json', 'csv', 'aif'])
+    def test_numpy_metadata_round_trip(self, format_name):
+        isotherm = pygaps.PointIsotherm(
+            pressure=[1, 2], loading=[2, 3], material='numpy-export',
+            adsorbate='nitrogen', temperature=77, branch='ads',
+            sample_count=numpy.int64(42),
+            large_count=numpy.uint64(2**63 + 5),
+            details={'enabled': numpy.bool_(True), 'values': [numpy.float32(0.1)]},
+        )
+        writer = getattr(pgp, f'isotherm_to_{format_name}')
+        reader = getattr(pgp, f'isotherm_from_{format_name}')
+        restored = reader(writer(isotherm))
+        assert restored.properties['sample_count'] == 42
+        assert restored.properties['large_count'] == 2**63 + 5
+        assert restored.properties['details'] == {'enabled': True, 'values': [float(numpy.float32(0.1))]}
+        if format_name != 'aif':
+            assert restored.iso_id == isotherm.iso_id
 
     def test_json_key_order(self, basic_pointisotherm):
         """File version comes first, followed by metadata, units, and data."""
