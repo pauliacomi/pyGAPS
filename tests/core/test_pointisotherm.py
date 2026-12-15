@@ -79,6 +79,11 @@ class TestPointIsotherm:
         basic_pointisotherm.data_raw = basic_pointisotherm.data_raw[:5]
         assert iso_id != basic_pointisotherm.iso_id
 
+    def test_isotherm_id_includes_supplementary_column_names(self, basic_pointisotherm):
+        iso_id = basic_pointisotherm.iso_id
+        basic_pointisotherm.data_raw.rename(columns={'enthalpy': 'other_measurement'}, inplace=True)
+        assert basic_pointisotherm.iso_id != iso_id
+
     def test_isotherm_id_with_nested_data(self, basic_pointisotherm):
         basic_pointisotherm.data_raw['notes'] = [
             ['item'], {'b': 2, 'a': 1},

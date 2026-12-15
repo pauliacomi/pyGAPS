@@ -8,7 +8,7 @@ from pandas.util import hash_pandas_object
 import pygaps
 
 
-def isotherm_to_hash(isotherm):
+def isotherm_to_hash(isotherm, version=2):
     """
     Convert an isotherm object to a unique hash.
 
@@ -16,12 +16,17 @@ def isotherm_to_hash(isotherm):
     ----------
     isotherm : PointIsotherm
         Isotherm to be hashed.
+    version : int
+        Point-isotherm hash version. Version 1 is pre v5.0.
 
     Returns
     -------
     str
         A string with the Isotherm hash.
     """
+    if version not in (1, 2):
+        raise ValueError(f"Unknown isotherm hash version: {version}")
+
     # Isotherm properties
     raw_dict = isotherm.to_dict()
 
@@ -40,6 +45,16 @@ def isotherm_to_hash(isotherm):
                 )
         data_hash = str(hash_pandas_object(data).sum())
         raw_dict["data_hash"] = f'nested:{data_hash}' if has_nested_data else data_hash
+        if version == 2:
+            raw_dict["data_hash"] = {
+                "version": 2,
+                "values": raw_dict["data_hash"],
+                "columns": [
+                    'pressure' if column == isotherm.pressure_key else
+                    'loading' if column == isotherm.loading_key else column
+                    for column in data.columns
+                ],
+            }
     elif isinstance(isotherm, pygaps.ModelIsotherm):
         raw_dict["data_hash"] = isotherm.model.to_dict()
 

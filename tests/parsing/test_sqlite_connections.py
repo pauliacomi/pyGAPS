@@ -11,6 +11,7 @@ import pygaps
 from pygaps.parsing import sqlite as pgsql
 from pygaps.utilities import sqlite_db_creator
 from pygaps.utilities.exceptions import ParsingError
+from pygaps.utilities.hashgen import isotherm_to_hash
 
 
 @pytest.fixture
@@ -276,6 +277,199 @@ def test_isotherm_commit_failure_does_not_register(database_copies, monkeypatch)
 
 
 @pytest.mark.parsing
+@pytest.mark.parametrize('fixture', ['basic_isotherm', 'basic_pointisotherm', 'basic_modelisotherm'])
+@pytest.mark.parametrize('has_properties', [False, True])
+def test_isotherm_material_snapshot_ignores_later_defaults(database_copies, request, fixture, has_properties):
+    _, external = database_copies
+    registered = pygaps.Material('snapshot-material', store=True, original='value')
+    isotherm = request.getfixturevalue(fixture)
+    isotherm.material = pygaps.Material(registered.name, **({'original': 'saved'} if has_properties else {}))
+    expected = isotherm.material.to_dict()
+    iso_id = isotherm.iso_id
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    registered.properties['later'] = 'new'
+    restored = pgsql.isotherms_from_db(criteria={'id': iso_id}, db_path=external, verbose=False)[0]
+    assert restored.material.to_dict() == expected
+    assert restored.iso_id == iso_id
+
+
+@pytest.mark.parsing
+def test_material_snapshot_preserves_store_property_without_registration(database_copies):
+    _, external = database_copies
+    material = pygaps.Material('snapshot-store')
+    material.properties['store'] = True
+    isotherm = pygaps.core.baseisotherm.BaseIsotherm(material=material, adsorbate='nitrogen', temperature=77)
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    pygaps.MATERIAL_LIST.remove(material)
+    restored = pgsql.isotherms_from_db(criteria={'id': isotherm.iso_id}, db_path=external, verbose=False)[0]
+    assert restored.material.properties == {'store': True}
+    assert material not in pygaps.MATERIAL_LIST
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('kind', ['material', 'adsorbate'])
+@pytest.mark.parametrize('overwrite', [False, True])
+@pytest.mark.parametrize('outcome', ['commit', 'failure', 'cursor_commit', 'cursor_rollback'])
+def test_direct_insert_registry_follows_owned_commit(database_copies, monkeypatch, kind, overwrite, outcome):
+    _, external = database_copies
+    cls, registry, insert = (
+        (pygaps.Material, pygaps.MATERIAL_LIST, pgsql.material_to_db)
+        if kind == 'material' else (pygaps.Adsorbate, pygaps.ADSORBATE_LIST, pgsql.adsorbate_to_db)
+    )
+    old = cls(f'direct-{kind}', store=True, marker='old')
+    entity = cls(old.name, marker='new')
+    if overwrite:
+        with sqlite3.connect(external) as connection:
+            connection.execute(f'INSERT INTO {kind}s (name) VALUES (?)', (old.name,))
+    before = list(registry)
+    connect = sqlite3.connect
+    if outcome == 'failure':
+        class FailingCommitConnection(sqlite3.Connection):
+            def commit(self):
+                raise sqlite3.OperationalError('commit failed')
+
+        monkeypatch.setattr(pgsql.sqlite3, 'connect', lambda path: connect(path, factory=FailingCommitConnection))
+        with pytest.raises(sqlite3.OperationalError, match='commit failed'):
+            insert(entity, db_path=external, overwrite=overwrite, verbose=False)
+    elif outcome.startswith('cursor'):
+        with connect(external) as connection:
+            connection.row_factory = sqlite3.Row
+            insert(entity, cursor=connection.cursor(), overwrite=overwrite, verbose=False)
+            assert [id(item) for item in registry] == [id(item) for item in before]
+            if outcome == 'cursor_commit':
+                connection.commit()
+            else:
+                connection.rollback()
+    else:
+        insert(entity, db_path=external, overwrite=overwrite, verbose=False)
+    expected = before
+    if outcome == 'commit':
+        expected = [item for item in before if not (overwrite and item == entity)] + [entity]
+    assert [id(item) for item in registry] == [id(item) for item in expected]
+    with connect(external) as connection:
+        count = connection.execute(f'SELECT COUNT(*) FROM {kind}s WHERE name = ?', (entity.name,)).fetchone()[0]
+        assert count == int(overwrite or outcome in ('commit', 'cursor_commit'))
+
+
+@pytest.mark.parsing
+def test_point_identity_migration_and_legacy_lookup(database_copies):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        isotherm_data=pandas.DataFrame({'pressure': [1, 2], 'loading': [2, 3], 'sensor_a': [4, 5]}),
+        pressure_key='pressure', loading_key='loading', material='migration-material',
+        adsorbate='migration-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    new_id = isotherm.iso_id
+    old_id = isotherm_to_hash(isotherm, version=1)
+    assert old_id != new_id
+    with sqlite3.connect(external) as connection:
+        for table, field in [('isotherms', 'id'), ('isotherm_data', 'iso_id'), ('isotherm_properties', 'iso_id')]:
+            connection.execute(f'UPDATE {table} SET {field} = ? WHERE {field} = ?', (old_id, new_id))
+    with pytest.raises(ParsingError, match='migrate_db'):
+        pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    with sqlite3.connect(external) as connection:
+        connection.execute('ALTER TABLE isotherm_properties DROP COLUMN value_json')
+    pgsql.migrate_db(db_path=external)
+    pgsql.migrate_db(db_path=external)
+    with sqlite3.connect(external) as connection:
+        assert 'value_json' in [row[1] for row in connection.execute('PRAGMA table_info(isotherm_properties)')]
+    assert pgsql.isotherms_from_db(criteria={'id': old_id}, db_path=external, verbose=False)[0].iso_id == new_id
+    distinct = pygaps.PointIsotherm(
+        isotherm_data=isotherm.data_raw.rename(columns={'sensor_a': 'sensor_b'}),
+        pressure_key='pressure', loading_key='loading', material=isotherm.material,
+        adsorbate=isotherm.adsorbate, temperature=77,
+    )
+    pgsql.isotherm_to_db(distinct, db_path=external, verbose=False)
+    pgsql.isotherm_delete_db(old_id, db_path=external, verbose=False)
+    assert not pgsql.isotherms_from_db(criteria={'id': new_id}, db_path=external, verbose=False)
+    assert pgsql.isotherms_from_db(criteria={'id': distinct.iso_id}, db_path=external, verbose=False)
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('bad_id', ['unreproducible', 'collision'])
+def test_point_identity_migration_failure_is_atomic(database_copies, bad_id):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[2, 3], material='migration-error-material',
+        adsorbate='migration-error-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    old_id = isotherm_to_hash(isotherm, version=1)
+    with sqlite3.connect(external) as connection:
+        for table, field in [('isotherms', 'id'), ('isotherm_data', 'iso_id'), ('isotherm_properties', 'iso_id')]:
+            connection.execute(f'UPDATE {table} SET {field} = ? WHERE {field} = ?', (old_id, isotherm.iso_id))
+        if bad_id == 'collision':
+            connection.execute(
+                'INSERT INTO isotherms (id, iso_type, material, adsorbate, temperature) '
+                'SELECT ?, iso_type, material, adsorbate, temperature FROM isotherms WHERE id = ?',
+                (isotherm.iso_id, old_id),
+            )
+        else:
+            connection.execute("UPDATE isotherms SET temperature = 78 WHERE id = ?", (old_id,))
+    with pytest.raises(ParsingError, match='collision|Cannot reproduce'):
+        pgsql.migrate_db(db_path=external)
+    with sqlite3.connect(external) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM isotherms WHERE id = ?', (old_id,)).fetchone()[0] == 1
+        assert connection.execute('SELECT COUNT(*) FROM isotherm_data WHERE iso_id = ?', (old_id,)).fetchone()[0] == 3
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'isotherm_id_aliases'"
+        ).fetchone()
+
+
+@pytest.mark.parsing
+def test_point_identity_migration_cursor_can_roll_back(database_copies):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[2, 3], material='migration-rollback-material',
+        adsorbate='migration-rollback-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    old_id = isotherm_to_hash(isotherm, version=1)
+    with sqlite3.connect(external) as connection:
+        for table, field in [('isotherms', 'id'), ('isotherm_data', 'iso_id'), ('isotherm_properties', 'iso_id')]:
+            connection.execute(f'UPDATE {table} SET {field} = ? WHERE {field} = ?', (old_id, isotherm.iso_id))
+    with sqlite3.connect(external) as connection:
+        connection.execute('PRAGMA foreign_keys = ON')
+        pgsql.migrate_db(cursor=connection.cursor())
+        assert connection.in_transaction
+        connection.rollback()
+        assert connection.execute('SELECT id FROM isotherms').fetchone()[0] == old_id
+
+
+@pytest.mark.parsing
+def test_point_identity_migration_failure_preserves_caller_transaction(database_copies):
+    _, external = database_copies
+    isotherm = pygaps.PointIsotherm(
+        pressure=[1, 2], loading=[2, 3], material='migration-savepoint-material',
+        adsorbate='migration-savepoint-adsorbate', temperature=77, branch='ads',
+    )
+    pgsql.isotherm_to_db(isotherm, db_path=external, verbose=False)
+    old_id = isotherm_to_hash(isotherm, version=1)
+    with sqlite3.connect(external) as connection:
+        for table, field in [('isotherms', 'id'), ('isotherm_data', 'iso_id'), ('isotherm_properties', 'iso_id')]:
+            connection.execute(f'UPDATE {table} SET {field} = ? WHERE {field} = ?', (old_id, isotherm.iso_id))
+        connection.execute('ALTER TABLE isotherm_properties DROP COLUMN value_json')
+        connection.execute(
+            "CREATE TRIGGER reject_id_update BEFORE UPDATE OF iso_id ON isotherm_data "
+            "BEGIN SELECT RAISE(ABORT, 'reject migration'); END"
+        )
+    with sqlite3.connect(external) as connection:
+        connection.execute('PRAGMA foreign_keys = ON')
+        connection.execute("INSERT INTO materials (name) VALUES ('before-migration')")
+        with pytest.raises(sqlite3.IntegrityError, match='reject migration'):
+            pgsql.migrate_db(cursor=connection.cursor())
+        assert connection.execute('SELECT id FROM isotherms').fetchone()[0] == old_id
+        assert 'value_json' not in [row[1] for row in connection.execute('PRAGMA table_info(isotherm_properties)')]
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'isotherm_id_aliases'"
+        ).fetchone()
+        connection.commit()
+    with sqlite3.connect(external) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM materials WHERE name = 'before-migration'").fetchone()[0] == 1
+
+
+@pytest.mark.parsing
 def test_isotherm_metadata_round_trips_types(database_copies):
     _, external = database_copies
     metadata = {
@@ -442,9 +636,9 @@ def test_isotherm_none_metadata_round_trip(database_copies, request, fixture):
 @pytest.mark.parsing
 def test_legacy_isotherm_metadata_migration(database_copies):
     _, external = database_copies
-    legacy = pygaps.PointIsotherm(
-        pressure=[1, 2], loading=[1, 2], material='legacy-material',
-        adsorbate='legacy-adsorbate', temperature=77, branch='ads', sample_code='001', label='TRUE',
+    legacy = pygaps.core.baseisotherm.BaseIsotherm(
+        material='legacy-material', adsorbate='legacy-adsorbate',
+        temperature=77, sample_code='001', label='TRUE',
     )
     pgsql.isotherm_to_db(legacy, db_path=external, verbose=False)
     with sqlite3.connect(external) as connection:

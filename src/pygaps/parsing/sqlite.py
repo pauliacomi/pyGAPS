@@ -19,6 +19,7 @@ from pygaps.data import DATABASE
 from pygaps.data import MATERIAL_LIST
 from pygaps.modelling import model_from_dict
 from pygaps.utilities.exceptions import ParsingError
+from pygaps.utilities.hashgen import isotherm_to_hash
 from pygaps.utilities.python_utilities import grouped
 from pygaps.utilities.sqlite_utilities import build_delete
 from pygaps.utilities.sqlite_utilities import build_insert
@@ -62,8 +63,10 @@ def with_connection(func):
 
         else:
             conn.commit()
-            for registry, entity in post_commit:
-                if entity not in registry:
+            for registry, entity, mode in post_commit:
+                if mode == 'overwrite' and entity in registry:
+                    registry.remove(entity)
+                if mode != 'if_missing' or entity not in registry:
                     registry.append(entity)
 
         finally:
@@ -103,16 +106,90 @@ def _has_isotherm_value_json(cursor: sqlite3.Cursor) -> bool:
 
 @with_connection
 def migrate_db(db_path: str = None, **kwargs: dict):
-    """Migrate an existing database to the current schema.
+    """Migrate the database schema and point-isotherm IDs.
 
-    Existing isotherm metadata is not changed; its original types may already be lost.
-    A supplied cursor leaves commit or rollback to the caller.
+    Add JSON metadata storage without changing existing values, whose original
+    types may already be lost. Migrate reproducible legacy point-isotherm IDs
+    and retain aliases for old lookups. Both steps are atomic: an unreproducible
+    or colliding ID rolls back the migration. A supplied cursor leaves commit
+    or rollback to the caller.
     """
     cursor = kwargs['cursor']
-    if not _has_isotherm_value_json(cursor):
-        if not cursor.connection.in_transaction:
-            cursor.execute('BEGIN')
-        cursor.execute('ALTER TABLE isotherm_properties ADD COLUMN value_json TEXT')
+    if not cursor.connection.in_transaction:
+        cursor.execute('BEGIN')
+    # Keep both migrations atomic without discarding earlier caller changes.
+    cursor.execute('SAVEPOINT pygaps_db_migration')
+    try:
+        # Add typed metadata storage; legacy rows remain unchanged.
+        if not _has_isotherm_value_json(cursor):
+            cursor.execute('ALTER TABLE isotherm_properties ADD COLUMN value_json TEXT')
+        # Upgrade point IDs and preserve legacy ID aliases.
+        migrate_isotherm_ids(cursor=cursor)
+        cursor.execute('RELEASE SAVEPOINT pygaps_db_migration')
+    except BaseException:
+        cursor.execute('ROLLBACK TO SAVEPOINT pygaps_db_migration')
+        cursor.execute('RELEASE SAVEPOINT pygaps_db_migration')
+        raise
+
+
+def _resolve_isotherm_id(cursor: sqlite3.Cursor, iso_id: str) -> str:
+    if cursor.execute('SELECT 1 FROM isotherms WHERE id = ?', (iso_id,)).fetchone():
+        return iso_id
+    if cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'isotherm_id_aliases'"
+    ).fetchone():
+        row = cursor.execute('SELECT iso_id FROM isotherm_id_aliases WHERE old_id = ?', (iso_id,)).fetchone()
+        if row:
+            return row[0]
+    return iso_id
+
+
+@with_connection
+def migrate_isotherm_ids(db_path: str = None, **kwargs: dict):
+    """Migrate reproducible legacy point-isotherm IDs, retaining aliases.
+
+    Records whose original IDs cannot be reproduced cause the entire migration
+    to fail. A supplied cursor leaves commit or rollback to the caller.
+    """
+    cursor = kwargs['cursor'].connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    if not cursor.connection.in_transaction:
+        cursor.execute('BEGIN')
+    cursor.execute('SAVEPOINT pygaps_id_migration')
+    try:
+        cursor.execute(
+            'CREATE TABLE IF NOT EXISTS isotherm_id_aliases '
+            '(old_id TEXT PRIMARY KEY, iso_id TEXT NOT NULL REFERENCES isotherms(id))'
+        )
+        rows = cursor.execute("SELECT id FROM isotherms WHERE iso_type = 'pointisotherm'").fetchall()
+        existing_ids = {row['id'] for row in cursor.execute('SELECT id FROM isotherms')}
+        aliases = {row['old_id'] for row in cursor.execute('SELECT old_id FROM isotherm_id_aliases')}
+        changes = []
+        targets = set()
+        for row in rows:
+            old_id = row['id']
+            isotherm = isotherms_from_db(criteria={'id': old_id}, cursor=cursor, verbose=False)[0]
+            new_id = isotherm.iso_id
+            if old_id == new_id:
+                continue
+            if old_id != isotherm_to_hash(isotherm, version=1):
+                raise ParsingError(f"Cannot reproduce legacy isotherm ID '{old_id}'; migration aborted.")
+            if new_id in existing_ids or new_id in aliases or new_id in targets or old_id in aliases:
+                raise ParsingError(f"Isotherm ID collision while migrating '{old_id}' to '{new_id}'.")
+            changes.append((old_id, new_id))
+            targets.add(new_id)
+
+        cursor.execute('PRAGMA defer_foreign_keys = ON')
+        for old_id, new_id in changes:
+            cursor.execute('UPDATE isotherms SET id = ? WHERE id = ?', (new_id, old_id))
+            cursor.execute('UPDATE isotherm_properties SET iso_id = ? WHERE iso_id = ?', (new_id, old_id))
+            cursor.execute('UPDATE isotherm_data SET iso_id = ? WHERE iso_id = ?', (new_id, old_id))
+            cursor.execute('INSERT INTO isotherm_id_aliases (old_id, iso_id) VALUES (?, ?)', (old_id, new_id))
+        cursor.execute('RELEASE SAVEPOINT pygaps_id_migration')
+    except BaseException:
+        cursor.execute('ROLLBACK TO SAVEPOINT pygaps_id_migration')
+        cursor.execute('RELEASE SAVEPOINT pygaps_id_migration')
+        raise
 
 
 def _upload_one_all_columns(
@@ -290,11 +367,8 @@ def adsorbate_to_db(
                     raise ParsingError(f"Cannot process property {prop}: {vl}. Original error:\n{err}") from err
 
     # Add to existing list
-    if kwargs.get('_register', True):
-        if overwrite:
-            if adsorbate in ADSORBATE_LIST:
-                ADSORBATE_LIST.remove(adsorbate.name)
-        ADSORBATE_LIST.append(adsorbate)
+    if kwargs.get('_register', True) and '_post_commit' in kwargs:
+        kwargs['_post_commit'].append((ADSORBATE_LIST, adsorbate, 'overwrite' if overwrite else 'append'))
 
     if verbose:
         # Print success
@@ -609,11 +683,8 @@ def material_to_db(
                     raise ParsingError(f"Cannot process property {prop}: {vl}. Original error:\n{err}") from err
 
     # Add to existing list
-    if kwargs.get('_register', True):
-        if overwrite:
-            if material in MATERIAL_LIST:
-                MATERIAL_LIST.remove(material.name)
-        MATERIAL_LIST.append(material)
+    if kwargs.get('_register', True) and '_post_commit' in kwargs:
+        kwargs['_post_commit'].append((MATERIAL_LIST, material, 'overwrite' if overwrite else 'append'))
 
     if verbose:
         # Print success
@@ -875,11 +946,20 @@ def isotherm_to_db(
                 raise ParsingError(f"{table[:-1].capitalize()} '{entity.name}' is not in the target database and autoinsert is disabled.")
             insert(entity, db_path=db_path, cursor=cursor, verbose=False, _register=False)
             if '_post_commit' in kwargs:
-                kwargs['_post_commit'].append((registry, entity))
+                kwargs['_post_commit'].append((registry, entity, 'if_missing'))
 
     # The isotherm is going to be inserted into the database
     # Build upload dict
     iso_id = isotherm.iso_id
+    if _resolve_isotherm_id(cursor, iso_id) != iso_id:
+        raise ParsingError(f"Isotherm ID '{iso_id}' conflicts with a legacy ID alias.")
+    if isinstance(isotherm, PointIsotherm):
+        legacy_id = isotherm_to_hash(isotherm, version=1)
+        if cursor.execute('SELECT 1 FROM isotherms WHERE id = ?', (legacy_id,)).fetchone():
+            raise ParsingError(
+                f"A legacy isotherm ID '{legacy_id}' may refer to this data. "
+                "Call pygaps.parsing.sqlite.migrate_db(db_path=...) before inserting it."
+            )
     upload_dict = {'id': iso_id}
 
     if isinstance(isotherm, PointIsotherm):
@@ -912,14 +992,13 @@ def isotherm_to_db(
             f"""exist in the database. Original error:\n {err}"""
         ) from err
 
-    if isinstance(material, dict):
-        cursor.execute(
-            build_insert(
-                table='isotherm_properties',
-                to_insert=['iso_id', 'type', 'value'],
-            ),
-            {'iso_id': iso_id, 'type': '_material', 'value': json.dumps(material)},
-        )
+    cursor.execute(
+        build_insert(
+            table='isotherm_properties',
+            to_insert=['iso_id', 'type', 'value'],
+        ),
+        {'iso_id': iso_id, 'type': '_material', 'value': json.dumps(isotherm.material.to_dict())},
+    )
 
     # TODO insert multiple
     # Upload the other isotherm parameters
@@ -1017,7 +1096,9 @@ def isotherms_from_db(
     cursor = kwargs['cursor']
 
     # Default value
-    criteria = criteria if criteria else {}
+    criteria = dict(criteria) if criteria else {}
+    if 'id' in criteria:
+        criteria['id'] = _resolve_isotherm_id(cursor, criteria['id'])
 
     # Get isotherm info from database
     cursor.execute(build_select(table='isotherms', to_select="*", where=criteria.keys()), criteria)
@@ -1057,7 +1138,9 @@ def isotherms_from_db(
             iso_params.pop('iso_type')
             material = iso_params.pop('_material', None)
             if material is not None:
-                iso_params['material'] = json.loads(material)
+                snapshot = json.loads(material)
+                iso_params['material'] = Material(snapshot.pop('name'))
+                iso_params['material'].properties = snapshot
 
             # Generate the isotherm data/model
             if row['iso_type'] == 'pointisotherm':
@@ -1118,6 +1201,7 @@ def isotherm_delete_db(
         iso_id = iso_id.iso_id
 
     cursor = kwargs['cursor']
+    iso_id = _resolve_isotherm_id(cursor, iso_id)
 
     # Check if isotherm exists
     ids = cursor.execute(build_select(table='isotherms', to_select=['id'], where=['id']), {'id': iso_id}).fetchone()
@@ -1130,6 +1214,11 @@ def isotherm_delete_db(
 
     # Delete properties from isotherm_properties table
     cursor.execute(build_delete(table='isotherm_properties', where=['iso_id']), {'iso_id': iso_id})
+
+    if cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'isotherm_id_aliases'"
+    ).fetchone():
+        cursor.execute('DELETE FROM isotherm_id_aliases WHERE iso_id = ?', (iso_id,))
 
     # Delete isotherm in isotherms table
     cursor.execute(build_delete(table='isotherms', where=['id']), {'id': iso_id})

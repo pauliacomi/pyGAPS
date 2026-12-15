@@ -105,7 +105,7 @@ An empty database can instead be created as follows:
 Back up a user-owned database regularly. Copying an existing database into an
 already-used path can replace that file; check the destination before copying.
 
-Existing databases can be updated to the new format using the migration function:
+Back up an existing database, then update it using the migration function:
 
 .. code-block:: python
 
