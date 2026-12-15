@@ -7,6 +7,7 @@ import pytest
 
 import pygaps
 from pygaps.parsing import sqlite as pgsql
+from pygaps.utilities import sqlite_db_creator
 from pygaps.utilities.exceptions import ParsingError
 
 
@@ -18,6 +19,75 @@ def database_copies(tmp_path, monkeypatch):
         shutil.copyfile(pygaps.DATABASE, path)
     monkeypatch.setattr(pgsql, 'DATABASE', default)
     return default, external
+
+
+@pytest.mark.parsing
+def test_db_create_refuses_existing_path(tmp_path):
+    path = tmp_path / 'existing.db'
+    with sqlite3.connect(path) as connection:
+        connection.execute('CREATE TABLE saved (value TEXT)')
+        connection.execute("INSERT INTO saved VALUES ('keep')")
+    with pytest.raises(FileExistsError):
+        sqlite_db_creator.db_create(path)
+    with sqlite3.connect(path) as connection:
+        assert connection.execute('SELECT value FROM saved').fetchall() == [('keep',)]
+        assert connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'adsorbates'").fetchone()[0] == 0
+
+
+@pytest.mark.parsing
+def test_db_create_refuses_existing_empty_file(tmp_path):
+    path = tmp_path / 'empty.db'
+    path.touch()
+    with pytest.raises(FileExistsError):
+        sqlite_db_creator.db_create(path)
+    assert path.stat().st_size == 0
+
+
+@pytest.mark.parsing
+def test_db_create_seeds_database_and_registers_after_commit(tmp_path):
+    path = tmp_path / 'new.db'
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+    sqlite_db_creator.db_create(path)
+    with sqlite3.connect(path) as connection:
+        names = {row[0] for row in connection.execute('SELECT name FROM adsorbates')}
+        types = {row[0] for row in connection.execute('SELECT type FROM isotherm_type')}
+    assert names
+    assert types == {'isotherm', 'pointisotherm', 'modelisotherm'}
+    added = pygaps.ADSORBATE_LIST[len(adsorbates_before):]
+    assert {item.name for item in added} == names
+    assert [id(item) for item in pygaps.ADSORBATE_LIST[:len(adsorbates_before)]] == [id(item) for item in adsorbates_before]
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize('stage', ['schema', 'seed', 'commit'])
+def test_db_create_failure_rolls_back(tmp_path, monkeypatch, stage):
+    path = tmp_path / 'failed.db'
+    adsorbates_before = list(pygaps.ADSORBATE_LIST)
+    if stage == 'schema':
+        monkeypatch.setattr(sqlite_db_creator, 'PRAGMAS', [sqlite_db_creator.PRAGMAS[0], 'INVALID SQL'])
+    elif stage == 'seed':
+        def fail_seed(*args, **kwargs):
+            assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]
+            raise ParsingError('seed failure')
+
+        monkeypatch.setattr(pgsql, 'isotherm_type_to_db', fail_seed)
+    else:
+        insert_type = pgsql.isotherm_type_to_db
+
+        def fail_commit(*args, **kwargs):
+            insert_type(*args, **kwargs)
+            cursor = kwargs['cursor']
+            cursor.execute('PRAGMA defer_foreign_keys = ON')
+            cursor.execute(
+                "INSERT INTO isotherm_properties (iso_id, type, value) VALUES ('missing', 'test', 'test')"
+            )
+
+        monkeypatch.setattr(pgsql, 'isotherm_type_to_db', fail_commit)
+    with pytest.raises(ParsingError):
+        sqlite_db_creator.db_create(path)
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall() == []
+    assert [id(item) for item in pygaps.ADSORBATE_LIST] == [id(item) for item in adsorbates_before]
 
 
 @pytest.mark.parsing
