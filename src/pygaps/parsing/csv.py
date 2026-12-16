@@ -33,6 +33,8 @@ _data_schema_marker = '_pygaps_data_json:1'
 
 
 def _same_data_value(left, right):
+    if type(left) in (bool, int, float) and isinstance(right, numpy.generic):
+        right = right.item()
     if type(left) is not type(right):
         return False
     if isinstance(left, (float, numpy.floating)) and math.isnan(left):

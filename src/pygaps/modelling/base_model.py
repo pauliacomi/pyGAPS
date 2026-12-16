@@ -603,6 +603,9 @@ class IsothermBaseModel(abc.ABC):
 
     def fit_leastsq(self, leastsq_args: dict):
         """Try fitting parameters using least squares."""
+        if isinstance(leastsq_args.get('bounds'), optimize.Bounds):
+            bounds = leastsq_args['bounds']
+            leastsq_args = {**leastsq_args, 'bounds': (bounds.lb, bounds.ub)}
         try:
             opt_res = optimize.least_squares(**leastsq_args)
         except ValueError as err:

@@ -15,6 +15,7 @@ from pygaps.utilities.sqlite_utilities import db_execute_general as db_execute_g
 def db_create(path: str, verbose: bool = False):
     """
     Create a database at a new path, atomically initializing its contents.
+
     An existing path is not overwritten.
 
     Parameters

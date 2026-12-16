@@ -130,7 +130,7 @@ from their model-name tag; unrelated metadata such as ``dataset_id`` or
 
 The AIF schema, metadata aliases and STAR file plumbing are handled by the
 `adsorption-file-parser <https://github.com/AIF-development-team/adsorption-file-parser>`__
-package; :mod:`pygaps.parsing.afp` converts between an isotherm and the
+package; ``pygaps.parsing.afp`` converts between an isotherm and the
 parser's metadata/data dictionaries. The parser only writes the latest AIF version
 (``1.0.0``).
 

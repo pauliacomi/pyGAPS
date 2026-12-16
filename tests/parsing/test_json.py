@@ -87,7 +87,8 @@ class TestJson:
             pgp.isotherm_from_json(document)
         restored = pgp.isotherm_from_json(document, pressure_key='p', loading_key='q')
         assert (restored.pressure_key, restored.loading_key) == ('p', 'q')
-        pandas.testing.assert_frame_equal(restored.data_raw, isotherm_before)
+        # JSON does not preserve pandas dtypes, which can vary across platforms.
+        pandas.testing.assert_frame_equal(restored.data_raw, isotherm_before, check_dtype=False)
         pandas.testing.assert_frame_equal(data, before)
         pandas.testing.assert_frame_equal(isotherm.data_raw, isotherm_before)
         assert restored.iso_id == isotherm.iso_id

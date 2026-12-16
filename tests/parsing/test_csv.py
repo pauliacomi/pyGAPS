@@ -2,11 +2,14 @@
 
 import csv
 import json
+
+import numpy
 import pandas
 import pytest
 
 import pygaps
 import pygaps.parsing as pgp
+from pygaps.parsing.csv import _same_data_value
 from pygaps.utilities.exceptions import ParsingError
 from pygaps.utilities.string_utilities import _to_string
 
@@ -24,6 +27,16 @@ SCHEMA_V5_CSV = (
     '1,2,ads,1,null,"""001"""\n'
     '2,3,ads,null,null,"""002"""\n'
 )
+
+
+@pytest.mark.parsing
+@pytest.mark.parametrize(
+    'value,restored,expected',
+    [(1, numpy.int64(1), True), (1, numpy.int64(2), False), (1, numpy.float64(1), False),
+     (True, numpy.bool_(True), True), (True, numpy.int64(1), False)],
+)
+def test_csv_schema_numpy_scalar_comparison(value, restored, expected):
+    assert _same_data_value(value, restored) is expected
 
 
 @pytest.mark.parsing

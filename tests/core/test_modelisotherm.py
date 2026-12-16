@@ -6,6 +6,7 @@ import numpy
 import pandas
 import pytest
 from pandas.testing import assert_series_equal
+from scipy import optimize
 from scipy.optimize import Bounds
 
 import pygaps
@@ -300,13 +301,19 @@ class TestModelIsotherm:
         loading = numpy.geomspace(0.001, 24, 64)
         pressure = reference.pressure(loading)
         original = pgm.IsothermBaseModel.fit_leastsq
+        least_squares = optimize.least_squares
         starts = []
+
+        def legacy_least_squares(**kwargs):
+            assert not isinstance(kwargs['bounds'], Bounds)
+            return least_squares(**kwargs)
 
         def capture(model, args):
             starts.append(args['x0'].copy())
             return original(model, args)
 
         monkeypatch.setattr(pgm.IsothermBaseModel, 'fit_leastsq', capture)
+        monkeypatch.setattr(optimize, 'least_squares', legacy_least_squares)
         lower, upper = [0, 0, -0.1], [numpy.inf, numpy.inf, 0.1]
         for bounds in ((lower, upper), Bounds(lower, upper)):
             starts.clear()
