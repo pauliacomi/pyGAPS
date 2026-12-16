@@ -2,10 +2,13 @@
 
 import json
 
+import numpy
+import pandas
 import pytest
 
 import pygaps
 import pygaps.parsing as pgp
+from pygaps.utilities.exceptions import ParameterError
 
 from .conftest import DATA_JSON
 from .conftest import DATA_JSON_NIST
@@ -21,6 +24,41 @@ class TestJson:
         new_isotherm = pgp.isotherm_from_json(test_isotherm_json)
         assert basic_isotherm == new_isotherm
 
+    @pytest.mark.parametrize('format_name', ['json', 'csv', 'aif'])
+    def test_numpy_metadata_round_trip(self, format_name):
+        isotherm = pygaps.PointIsotherm(
+            pressure=[1, 2], loading=[2, 3], material='numpy-export',
+            adsorbate='nitrogen', temperature=77, branch='ads',
+            sample_count=numpy.int64(42),
+            large_count=numpy.uint64(2**63 + 5),
+            details={'enabled': numpy.bool_(True), 'values': [numpy.float32(0.1)]},
+        )
+        writer = getattr(pgp, f'isotherm_to_{format_name}')
+        reader = getattr(pgp, f'isotherm_from_{format_name}')
+        restored = reader(writer(isotherm))
+        assert restored.properties['sample_count'] == 42
+        assert restored.properties['large_count'] == 2**63 + 5
+        assert restored.properties['details'] == {'enabled': True, 'values': [float(numpy.float32(0.1))]}
+        if format_name != 'aif':
+            assert restored.iso_id == isotherm.iso_id
+
+    def test_json_key_order(self, basic_pointisotherm):
+        """File version comes first, followed by metadata, units, and data."""
+        serialized = pgp.isotherm_to_json(basic_pointisotherm, sort_keys=True)
+        document = json.loads(serialized)
+        keys = list(document)
+        data_keys = {'isotherm_data', 'isotherm_model'} & document.keys()
+        unit_keys = {key for key in document if key.endswith(('_unit', '_basis')) or key.startswith('units_') or key == 'pressure_mode'}
+        metadata_keys = document.keys() - data_keys - unit_keys - {'file_version'}
+
+        assert keys == [
+            'file_version',
+            *sorted(metadata_keys),
+            *sorted(unit_keys),
+            *sorted(data_keys),
+        ]
+        assert list(document['isotherm_data'][0]) == sorted(document['isotherm_data'][0])
+
     def test_json_iso_material(self, basic_isotherm, basic_material):
         """Test the parsing of an isotherm that has a special material to json."""
         basic_isotherm.material = basic_material
@@ -34,9 +72,31 @@ class TestJson:
         new_isotherm = pgp.isotherm_from_json(test_isotherm_json)
         assert basic_pointisotherm == new_isotherm
 
+    @pytest.mark.parametrize('index', [[10, 20, 30], [10, 10, 30]])
+    def test_json_custom_columns_and_indexes(self, index, isotherm_parameters):
+        data = pandas.DataFrame(
+            {'p': [3.0, 2.0, 1.0], 'q': [0.3, 0.2, 0.1], 'branch': [0, 1, 1], 'point_id': ['a', 'b', 'c']},
+            index=index,
+        )
+        before = data.copy(deep=True)
+        isotherm = pygaps.PointIsotherm(isotherm_data=data, pressure_key='p', loading_key='q', **isotherm_parameters)
+        isotherm_before = isotherm.data_raw.copy(deep=True)
+        document = pgp.isotherm_to_json(isotherm)
+        assert 'isotherm_data_layout' not in json.loads(document)
+        with pytest.raises(ParameterError, match='Could not find columns'):
+            pgp.isotherm_from_json(document)
+        restored = pgp.isotherm_from_json(document, pressure_key='p', loading_key='q')
+        assert (restored.pressure_key, restored.loading_key) == ('p', 'q')
+        # JSON does not preserve pandas dtypes, which can vary across platforms.
+        pandas.testing.assert_frame_equal(restored.data_raw, isotherm_before, check_dtype=False)
+        pandas.testing.assert_frame_equal(data, before)
+        pandas.testing.assert_frame_equal(isotherm.data_raw, isotherm_before)
+        assert restored.iso_id == isotherm.iso_id
+
     def test_json_modelisotherm(self, basic_modelisotherm):
         """Test the parsing of an ModelIsotherm to json."""
         test_isotherm_json = pgp.isotherm_to_json(basic_modelisotherm)
+        assert list(json.loads(test_isotherm_json))[-1] == 'isotherm_model'
         new_isotherm = pgp.isotherm_from_json(test_isotherm_json)
         assert basic_modelisotherm.to_dict() == new_isotherm.to_dict()
 

@@ -8,12 +8,12 @@ material_unit,g
 loading_basis,molar
 loading_unit,mmol
 temperature_unit,K
-material_batch,KRICT
-iso_type,calorimetry
-date,2010-05-21 00:00:00
-instrument,device1
-activation_temperature,150.0
-user,PI
+material_sample_name,KRICT
+experimental_info,calorimetry
+experimental_date,2010-05-21 00:00:00
+experimental_instrument,device1
+material_activation_temperature,150.0
+experimental_operator,PI
 project,ACRONYM
 comment,a comment
 file_version,3.0

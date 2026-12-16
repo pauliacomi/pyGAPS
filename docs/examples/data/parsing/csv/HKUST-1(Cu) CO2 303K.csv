@@ -1,4 +1,13 @@
 file_version,3.0
+material,HKUST-1(Cu)
+material_sample_name,Test
+material_activation_temperature,150.0
+temperature,303.0
+experimental_info,Calorimetrie
+experimental_operator,ADW
+experimental_instrument,CV
+experimental_date,21/05/2010 00:00
+citation_institution,MADIREL
 pressure_mode,absolute
 pressure_unit,bar
 material_basis,mass
@@ -7,15 +16,6 @@ loading_basis,molar
 loading_unit,mmol
 temperature_unit,K
 adsorbate,carbon dioxide
-material,HKUST-1(Cu)
-temperature,303.0
-material_batch,Test
-iso_type,Calorimetrie
-user,ADW
-machine,CV
-date,21/05/2010 00:00
-activation_temperature,150.0
-lab,MADIREL
 data:[pressure,loading,branch,(otherdata)]
 loading(mmol),pressure(bar),Enthalpy(kJ/mol),branch
 0.76232824,0.15583871,28.78796861,ads

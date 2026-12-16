@@ -21,6 +21,7 @@ from pygaps.units.converter_mode import _MOLAR_UNITS
 from pygaps.units.converter_mode import _PRESSURE_UNITS
 from pygaps.units.converter_mode import _VOLUME_UNITS
 from pygaps.utilities.exceptions import ParsingError
+from pygaps.utilities.python_utilities import numpy_json_default
 
 _parser_version = "3.1"
 
@@ -32,6 +33,8 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
     If the path is specified, the isotherm is saved as a file,
     otherwise it is returned as a string.
     Structure is inspired by the NIST format.
+    Top-level keys are ordered with ``file_version`` first, then metadata,
+    units, and data.
 
     Parameters
     ----------
@@ -55,22 +58,40 @@ def isotherm_to_json(isotherm, path=None, **args_to_json):
 
     # Isotherm data
     if isinstance(isotherm, PointIsotherm):
-        # we turn the raw dataframe into a dictionary
-        isotherm_data_dict = isotherm.data_raw.to_dict(orient='index')
-
-        # TODO this is ugly and should be updated to integers rather than strings for the branch marker
         def process_data(value):
             """Persist the branch marker for every point."""
             value['branch'] = int(value.get('branch', 0))
             return value
 
-        iso_dict["isotherm_data"] = [process_data(v) for v in isotherm_data_dict.values()]
+        iso_dict["isotherm_data"] = [process_data(v) for v in isotherm.data_raw.to_dict(orient='records')]
 
     elif isinstance(isotherm, ModelIsotherm):
         iso_dict["isotherm_model"] = isotherm.model.to_dict()
 
+    def _sort_json_value(value):
+        """Sort nested JSON objects while preserving the deliberately ordered root."""
+        if isinstance(value, dict):
+            return {key: _sort_json_value(value[key]) for key in sorted(value)}
+        if isinstance(value, list):
+            return [_sort_json_value(item) for item in value]
+        return value
+
+    data_keys = {'isotherm_data', 'isotherm_model'} & iso_dict.keys()
+    unit_keys = {key for key in iso_dict if key.endswith(('_unit', '_basis')) or key.startswith('units_') or key == 'pressure_mode'}
+    metadata_keys = iso_dict.keys() - data_keys - unit_keys - {'file_version'}
+    ordered_keys = (
+        ['file_version'] if 'file_version' in iso_dict else []
+    ) + [
+        key
+        for keys in (metadata_keys, unit_keys, data_keys)
+        for key in sorted(keys)
+    ]
+    iso_dict = {key: _sort_json_value(iso_dict[key]) for key in ordered_keys}
+
     args_to_json = {} if args_to_json is None else args_to_json
-    args_to_json['sort_keys'] = True  # we will sort always
+    args_to_json['sort_keys'] = False  # preserve the intentional top-level ordering
+    if args_to_json.get('cls') is None:
+        args_to_json.setdefault('default', numpy_json_default)
 
     if path:
         with open(path, mode='w', encoding='utf-8') as file:
@@ -96,10 +117,10 @@ def isotherm_from_json(
     str_or_path : str
         The isotherm in a json string format or a path
         to where one can be read.
-    loading_key : str
-        The title of the pressure data in the json provided.
-    pressure_key
-        The title of the loading data in the json provided.
+    loading_key : str, optional
+        The loading data column name. Defaults to 'loading'.
+    pressure_key : str, optional
+        The pressure data column name. Defaults to 'pressure'.
     fmt : {None, 'NIST'}, optional
         If the format is set to NIST, then the json format a specific version
         used by the NIST database of adsorbents.

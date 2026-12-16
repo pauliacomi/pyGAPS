@@ -1,9 +1,22 @@
 {
     "file_version": "3.0",
     "adsorbate": "ethane",
+    "citation_institution": "MADIREL",
+    "experimental_info": "Isotherm",
+    "experimental_operator": "PI",
+    "material": {
+        "sample_name": "Test",
+        "name": "MOF-5(Zn)",
+        "activation_temperature": 150.0
+    },
+    "temperature": 298.0,
+    "loading_basis": "molar",
+    "loading_unit": "mmol",
     "material_basis": "mass",
     "material_unit": "g",
-    "iso_type": "Isotherm",
+    "pressure_mode": "absolute",
+    "pressure_unit": "bar",
+    "temperature_unit": "K",
     "isotherm_data": [
         {
             "loading": 0.000176173692101,
@@ -81,16 +94,5 @@
             "loading": 19.8850632905,
             "pressure": 50.0
         }
-    ],
-    "lab": "MADIREL",
-    "loading_basis": "molar",
-    "loading_unit": "mmol",
-    "material": "MOF-5(Zn)",
-    "material_batch": "Test",
-    "pressure_mode": "absolute",
-    "pressure_unit": "bar",
-    "activation_temperature": 150.0,
-    "temperature": 298.0,
-    "temperature_unit": "K",
-    "user": "PI"
+    ]
 }

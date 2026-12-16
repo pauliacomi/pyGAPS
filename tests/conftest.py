@@ -20,7 +20,9 @@ from .test_utils import isolated_pygaps_state
 from .test_utils import plotting_context
 from .test_utils import registered_object
 
-DATA_PATH = Path(__file__).parent / 'test_data'
+TESTS_PATH = Path(__file__).parent
+DATA_PATH = TESTS_PATH / 'test_data'
+SHARED_DATA_PATH = TESTS_PATH.parent / 'docs' / 'examples' / 'data'
 
 
 def pytest_configure(config):
@@ -55,7 +57,7 @@ def pytest_collection_modifyitems(config, items):
     reverse = config.getoption('reverse_independent')
     if reverse:
         items.reverse()
-    scenario = [item for item in items if item.path == DATA_PATH.parent / 'parsing' / 'test_sqlite_db.py']
+    scenario = [item for item in items if item.path == TESTS_PATH / 'parsing' / 'test_sqlite_db.py']
     if not scenario:
         return
     if reverse:
@@ -73,17 +75,19 @@ def pytest_collection_modifyitems(config, items):
 def isotherm_parameters():
     """Create a dictionary with all parameters for an isotherm."""
     return {
-        'material': 'TEST',
+        'material': {
+            'name': 'TEST',
+            'activation_temperature': 100.0
+        },
         'temperature': 100.0,
         'adsorbate': 'TA',
-        'date': '26/06/92',
-        'activation_temperature': 100.0,
-        'lab': 'TL',
-        'comment': 'test comment',
-        'user': 'TU',
+        'experimental_date': '26/06/92',
+        'experimental_instrument': 'TM',
+        'experimental_operator': 'TU',
+        'experimental_info': 'calorimetry',
+        'citation_institution': 'TL',
         'project': 'TP',
-        'machine': 'TM',
-        'iso_type': 'calorimetry',
+        'comment': 'test comment',
         # Units/bases
         'material_basis': 'mass',
         'material_unit': 'g',

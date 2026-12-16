@@ -148,8 +148,12 @@ created. A more complex instantiation is given below, with explanations.
         pressure=[1,2,3],               # pressure here
         loading=[1,2,3],                # loading here
 
-        # Required metadata
-        material='carbon',              # Required
+        # Base metadata
+        material={
+            'name': 'carbon',
+            'sample_name': 'X1',
+            'activation_temperature': 150,
+        },
         adsorbate='nitrogen',           # Required
         temperature=77,                 # Required
 
@@ -162,10 +166,10 @@ created. A more complex instantiation is given below, with explanations.
         material_unit='g',              # with units of g
 
         # Finally some other isotherm metadata
-        apparatus='X1',                 # User specific
-        activation_temperature=150,     # User specific
-        user='John',                    # User specific
-        DOI='10.000/mydoi',             # User specific
+        experimental_instrument='X1',   # Recognised (AIF specific)
+        experimental_operator='John',   # Recognised (AIF specific)
+        citation_DOI='10.000/mydoi',    # Recognised (AIF specific)
+
         something='something',          # User specific
     )
 
@@ -262,7 +266,10 @@ The code to generate a ModelIsotherm is then:
         verbose=True,                   # and increased verbosity.
 
         # Required metadata
-        material='carbon',              # Required
+        material={
+            'name': 'carbon',
+            'activation_temperature': 150
+        },
         adsorbate='nitrogen',           # Required
         temperature=77,                 # Required
 
@@ -276,7 +283,6 @@ The code to generate a ModelIsotherm is then:
 
         # Finally some other isotherm metadata
         apparatus='X1',                 # User specific
-        activation_temperature=150,     # User specific
         user='John',                    # User specific
         DOI='10.000/mydoi',             # User specific
         something='something',          # User specific

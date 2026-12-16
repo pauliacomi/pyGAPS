@@ -8,14 +8,14 @@ loading_unit,mmol
 temperature_unit,K
 adsorbate,carbon dioxide
 material,HKUST-1(Cu)
+_material_sample_name,Test
 temperature,303.0
-material_batch,Test
-iso_type,Calorimetrie
-user,ADW
-machine,CV
-date,21/05/2010 00:00
-activation_temperature,150.0
-lab,MADIREL
+experimental_info,Calorimetrie
+experimental_operator,ADW
+experimental_instrument,CV
+experimental_date,21/05/2010 00:00
+_material_activation_temperature,150.0
+citation_institution,MADIREL
 data:[pressure,loading,branch,(otherdata)]
 loading(mmol),pressure(bar),Enthalpy(kJ/mol),branch
 0.76232824,0.15583871,28.78796861,ads

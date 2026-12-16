@@ -7,6 +7,8 @@ import pytest
 
 import pygaps
 
+from ..conftest import SHARED_DATA_PATH
+
 
 @pytest.fixture
 def fractional_conversion_parameters(monkeypatch):
@@ -30,9 +32,9 @@ def fractional_conversion_parameters(monkeypatch):
 
 
 @pytest.fixture
-def data_char_path(request):
+def data_char_path():
     """Fixture for providing the path to characterisation data."""
-    return request.config.DATA_PATH / 'characterisation'
+    return SHARED_DATA_PATH / 'characterisation'
 
 
 PRESSURE_PARAM = [

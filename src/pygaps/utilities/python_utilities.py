@@ -3,6 +3,30 @@
 import warnings
 from collections import abc
 
+import numpy
+
+
+def numpy_json_default(value):
+    """Convert supported NumPy scalars for JSON serialization."""
+    if isinstance(value, numpy.generic) and value.dtype.kind in 'biufU':
+        scalar = value.item()
+        if type(scalar) in (bool, int, float, str):
+            return scalar
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def normalize_numpy_scalars(value):
+    """Convert NumPy scalars in metadata containers without modifying them."""
+    if isinstance(value, numpy.generic):
+        return numpy_json_default(value)
+    if isinstance(value, dict):
+        return {key: normalize_numpy_scalars(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [normalize_numpy_scalars(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(normalize_numpy_scalars(item) for item in value)
+    return value
+
 
 def _one_pass(iters):
     i = 0

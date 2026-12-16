@@ -18,7 +18,7 @@ data_water_vapor_silica
     _adsorptive_name                  "Water"
     _adsorptive_info                  "H2O"
     _adsorptive_cas                   "7732-18-5"
-    _adsorptive_molecular_weight      18.015
+    _adsorptive_molar_mass            18.015
     _adsorptive_smiles                "O"
     _adsorptive_inchi                 "InChI=1S/H2O/h1H2"
 
@@ -26,7 +26,7 @@ data_water_vapor_silica
     _units_pressure                   "Pa"
     _units_mass                       "g"
     _units_sorbed_amount              "mmol/g"
-    _units_molecular_weight           "g/mol"
+    _units_molar_mass                 "g/mol"
 
     loop_
         _adsorp_index

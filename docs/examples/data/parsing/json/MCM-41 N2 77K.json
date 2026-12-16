@@ -1,10 +1,25 @@
 {
-    "activation_temperature": 150.0,
-    "adsorbate": "nitrogen",
-    "comment": null,
     "file_version": "3.0",
-    "instrument": "Triflex",
-    "iso_type": "Isotherme",
+    "adsorbate": "nitrogen",
+    "citation_institution": "MADIREL",
+    "comment": null,
+    "experimental_info": "Isotherme",
+    "experimental_instrument": "Triflex",
+    "experimental_operator": "PI",
+    "material": {
+        "sample_name": "Test",
+        "name": "MCM-41",
+        "activation_temperature": 150.0
+    },
+    "project": null,
+    "temperature": 77.0,
+    "loading_basis": "molar",
+    "loading_unit": "mmol",
+    "material_basis": "mass",
+    "material_unit": "g",
+    "pressure_mode": "relative",
+    "pressure_unit": null,
+    "temperature_unit": "K",
     "isotherm_data": [
         {
             "loading": 0.389345,
@@ -300,18 +315,5 @@
             "loading": 4.52049,
             "pressure": 0.21061164487156478
         }
-    ],
-    "lab": "MADIREL",
-    "loading_basis": "molar",
-    "loading_unit": "mmol",
-    "material": "MCM-41",
-    "material_basis": "mass",
-    "material_batch": "Test",
-    "material_unit": "g",
-    "pressure_mode": "relative",
-    "pressure_unit": null,
-    "project": null,
-    "temperature": 77.0,
-    "temperature_unit": "K",
-    "user": "PI"
+    ]
 }

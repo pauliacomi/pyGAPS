@@ -100,6 +100,11 @@ To set up `pyGAPS` for local development:
 
     uv run --frozen pytest -m network
 
+   The AIF writer's schema tests use the upstream AIF v1.0.0 dictionary
+   rather than a local copy. To run just those checks::
+
+    uv run --frozen pytest tests/parsing/test_aif.py -m network
+
 7. Commit your changes and push your branch to GitHub::
 
     git add .

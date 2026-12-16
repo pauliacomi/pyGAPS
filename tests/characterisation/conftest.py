@@ -34,17 +34,19 @@ Explanation of parameters:
 
 import pytest
 
+from ..conftest import SHARED_DATA_PATH
+
 
 @pytest.fixture
-def data_char_path(request):
+def data_char_path():
     """Fixture for providing the path to characterisation data."""
-    return request.config.DATA_PATH / 'characterisation'
+    return SHARED_DATA_PATH / 'characterisation'
 
 
 @pytest.fixture
-def data_isosteric_path(request):
+def data_isosteric_path():
     """Fixture for providing the path to isosteric data."""
-    return request.config.DATA_PATH / 'enth_isosteric'
+    return SHARED_DATA_PATH / 'enth_isosteric'
 
 
 @pytest.fixture
@@ -54,9 +56,9 @@ def data_whittaker_path(request):
 
 
 @pytest.fixture
-def data_calo_path(request):
+def data_calo_path():
     """Fixture for providing the path to calorimetry data."""
-    return request.config.DATA_PATH / 'calorimetry'
+    return SHARED_DATA_PATH / 'calorimetry'
 
 
 DATA = {

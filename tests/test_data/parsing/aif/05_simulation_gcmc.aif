@@ -29,8 +29,8 @@ data_gcmc_simulation
 
     _units_temperature                "K"
     _units_pressure                   "Pa"
+    _units_molar_mass                 "g/mol"
     _units_sorbed_amount              "mmol/g"
-    _units_molecular_weight           "g/mol"
 
     loop_
         _adsorp_index

@@ -5,6 +5,7 @@ import inspect
 import json
 import sqlite3
 
+import numpy
 import pandas
 
 from pygaps import logger
@@ -17,8 +18,13 @@ from pygaps.data import ADSORBATE_LIST
 from pygaps.data import DATABASE
 from pygaps.data import MATERIAL_LIST
 from pygaps.modelling import model_from_dict
+from pygaps.parsing.sqlite_migrations import _has_isotherm_value_json
+from pygaps.parsing.sqlite_migrations import _migrate_db
+from pygaps.parsing.sqlite_migrations import _migrate_isotherm_ids
 from pygaps.utilities.exceptions import ParsingError
+from pygaps.utilities.hashgen import isotherm_to_hash
 from pygaps.utilities.python_utilities import grouped
+from pygaps.utilities.python_utilities import numpy_json_default
 from pygaps.utilities.sqlite_utilities import build_delete
 from pygaps.utilities.sqlite_utilities import build_insert
 from pygaps.utilities.sqlite_utilities import build_select
@@ -43,12 +49,13 @@ def with_connection(func):
         db_path = db_path if db_path else DATABASE
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
+        post_commit = []
 
         try:
             # Get a cursor object
             cursor = conn.cursor()
             cursor.execute('PRAGMA foreign_keys = ON')
-            ret = func(*args, **kwargs, cursor=cursor)
+            ret = func(*args, **kwargs, cursor=cursor, _post_commit=post_commit)
 
         except sqlite3.IntegrityError as err:
             conn.rollback()
@@ -60,6 +67,11 @@ def with_connection(func):
 
         else:
             conn.commit()
+            for registry, entity, mode in post_commit:
+                if mode == 'overwrite' and entity in registry:
+                    registry.remove(entity)
+                if mode != 'if_missing' or entity not in registry:
+                    registry.append(entity)
 
         finally:
             conn.close()
@@ -69,7 +81,62 @@ def with_connection(func):
     return wrapper
 
 
+def _atomic_isotherm_insert(func):
+    """Keep isotherm and referenced-record inserts in one transaction."""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        cursor = kwargs['cursor']
+        if not cursor.connection.in_transaction:
+            cursor.execute('BEGIN')
+        cursor.execute('SAVEPOINT pygaps_isotherm_insert')
+        try:
+            result = func(*args, **kwargs)
+        except BaseException:
+            cursor.execute('ROLLBACK TO SAVEPOINT pygaps_isotherm_insert')
+            cursor.execute('RELEASE SAVEPOINT pygaps_isotherm_insert')
+            raise
+        cursor.execute('RELEASE SAVEPOINT pygaps_isotherm_insert')
+        return result
+
+    return wrapper
+
+
 # ---------------------- General functions
+
+
+@with_connection
+def migrate_db(db_path: str = None, **kwargs: dict):
+    """Migrate the database schema and point-isotherm IDs.
+
+    Add JSON metadata storage without changing existing values, whose original
+    types may already be lost. Align child reference types and add retrieval
+    indexes. Migrate reproducible legacy point-isotherm IDs and retain aliases
+    for old lookups. All steps are atomic. A supplied cursor leaves commit or
+    rollback to the caller.
+    """
+    _migrate_db(kwargs['cursor'], migrate_isotherm_ids)
+
+
+def _resolve_isotherm_id(cursor: sqlite3.Cursor, iso_id: str) -> str:
+    if cursor.execute('SELECT 1 FROM isotherms WHERE id = ?', (iso_id,)).fetchone():
+        return iso_id
+    if cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'isotherm_id_aliases'"
+    ).fetchone():
+        row = cursor.execute('SELECT iso_id FROM isotherm_id_aliases WHERE old_id = ?', (iso_id,)).fetchone()
+        if row:
+            return row[0]
+    return iso_id
+
+
+@with_connection
+def migrate_isotherm_ids(db_path: str = None, **kwargs: dict):
+    """Migrate reproducible legacy point-isotherm IDs, retaining aliases.
+
+    Records whose original IDs cannot be reproduced cause the entire migration
+    to fail. A supplied cursor leaves commit or rollback to the caller.
+    """
+    _migrate_isotherm_ids(kwargs['cursor'], isotherms_from_db)
 
 
 def _upload_one_all_columns(
@@ -241,16 +308,16 @@ def adsorbate_to_db(
                 val = [val]
 
             for vl in val:
+                if isinstance(vl, numpy.generic):
+                    vl = numpy_json_default(vl)
                 try:
                     cursor.execute(sql_insert, {'ads_id': ads_id, 'type': prop, 'value': vl})
                 except sqlite3.InterfaceError as err:
                     raise ParsingError(f"Cannot process property {prop}: {vl}. Original error:\n{err}") from err
 
     # Add to existing list
-    if overwrite:
-        if adsorbate in ADSORBATE_LIST:
-            ADSORBATE_LIST.remove(adsorbate.name)
-    ADSORBATE_LIST.append(adsorbate)
+    if kwargs.get('_register', True) and '_post_commit' in kwargs:
+        kwargs['_post_commit'].append((ADSORBATE_LIST, adsorbate, 'overwrite' if overwrite else 'append'))
 
     if verbose:
         # Print success
@@ -559,17 +626,16 @@ def material_to_db(
                 val = [val]
 
             for vl in val:
+                if isinstance(vl, numpy.generic):
+                    vl = numpy_json_default(vl)
                 try:
                     cursor.execute(sql_insert, {'mat_id': mat_id, 'type': prop, 'value': vl})
                 except sqlite3.InterfaceError as err:
                     raise ParsingError(f"Cannot process property {prop}: {vl}. Original error:\n{err}") from err
 
     # Add to existing list
-    if overwrite:
-        if material in MATERIAL_LIST:
-            MATERIAL_LIST.remove(material.name)
-
-    MATERIAL_LIST.append(material)
+    if kwargs.get('_register', True) and '_post_commit' in kwargs:
+        kwargs['_post_commit'].append((MATERIAL_LIST, material, 'overwrite' if overwrite else 'append'))
 
     if verbose:
         # Print success
@@ -783,6 +849,7 @@ def material_property_type_delete_db(
 
 
 @with_connection
+@_atomic_isotherm_insert
 def isotherm_to_db(
     isotherm: "BaseIsotherm | PointIsotherm | ModelIsotherm",
     db_path: str = None,
@@ -813,17 +880,37 @@ def isotherm_to_db(
         Extra information printed to console.
     """
     cursor = kwargs['cursor']
-    # Checks
-    if autoinsert_material:
-        if isotherm.material not in MATERIAL_LIST:
-            material_to_db(isotherm.material, db_path=db_path, cursor=cursor)
-    if autoinsert_adsorbate:
-        if isotherm.adsorbate not in ADSORBATE_LIST:
-            adsorbate_to_db(isotherm.adsorbate, db_path=db_path, cursor=cursor)
+    if not _has_isotherm_value_json(cursor):
+        raise ParsingError(
+            "The database needs an isotherm metadata migration. "
+            "Call pygaps.parsing.sqlite.migrate_db(db_path=...) before writing isotherms."
+        )
+    for table, entity, enabled, insert, registry in (
+        ('materials', isotherm.material, autoinsert_material, material_to_db, MATERIAL_LIST),
+        ('adsorbates', isotherm.adsorbate, autoinsert_adsorbate, adsorbate_to_db, ADSORBATE_LIST),
+    ):
+        existing = cursor.execute(
+            build_select(table=table, to_select=['id'], where=['name']), {'name': entity.name},
+        ).fetchone()
+        if existing is None:
+            if not enabled:
+                raise ParsingError(f"{table[:-1].capitalize()} '{entity.name}' is not in the target database and autoinsert is disabled.")
+            insert(entity, db_path=db_path, cursor=cursor, verbose=False, _register=False)
+            if '_post_commit' in kwargs:
+                kwargs['_post_commit'].append((registry, entity, 'if_missing'))
 
     # The isotherm is going to be inserted into the database
     # Build upload dict
     iso_id = isotherm.iso_id
+    if _resolve_isotherm_id(cursor, iso_id) != iso_id:
+        raise ParsingError(f"Isotherm ID '{iso_id}' conflicts with a legacy ID alias.")
+    if isinstance(isotherm, PointIsotherm):
+        legacy_id = isotherm_to_hash(isotherm, version=1)
+        if cursor.execute('SELECT 1 FROM isotherms WHERE id = ?', (legacy_id,)).fetchone():
+            raise ParsingError(
+                f"A legacy isotherm ID '{legacy_id}' may refer to this data. "
+                "Call pygaps.parsing.sqlite.migrate_db(db_path=...) before inserting it."
+            )
     upload_dict = {'id': iso_id}
 
     if isinstance(isotherm, PointIsotherm):
@@ -856,6 +943,14 @@ def isotherm_to_db(
             f"""exist in the database. Original error:\n {err}"""
         ) from err
 
+    cursor.execute(
+        build_insert(
+            table='isotherm_properties',
+            to_insert=['iso_id', 'type', 'value'],
+        ),
+        {'iso_id': iso_id, 'type': '_material', 'value': json.dumps(isotherm.material.to_dict(), default=numpy_json_default)},
+    )
+
     # TODO insert multiple
     # Upload the other isotherm parameters
     for key in iso_dict:
@@ -863,14 +958,25 @@ def isotherm_to_db(
         val = iso_dict[key]
         if key == 'pressure_unit' and val is None and isotherm.pressure_mode.startswith('relative'):
             continue
-        if isinstance(val, bool):
+        try:
+            value_json = json.dumps(val, default=numpy_json_default)
+        except (TypeError, ValueError) as err:
+            raise ParsingError(f"Cannot serialize isotherm property '{key}' as JSON: {err}") from err
+        val = json.loads(value_json)
+        if val is None:
+            val = 'null'  # Legacy value is NOT NULL; value_json retains the type.
+        elif isinstance(val, bool):
             val = 'TRUE' if val else 'FALSE'
+        elif isinstance(val, (dict, list)):
+            val = value_json
+        elif isinstance(val, int) and not -(2**63) <= val < 2**63:
+            val = f'json:{value_json}'
         cursor.execute(
             build_insert(
                 table='isotherm_properties',
-                to_insert=['iso_id', 'type', 'value'],
+                to_insert=['iso_id', 'type', 'value', 'value_json'],
             ),
-            {'iso_id': iso_id, 'type': key, 'value': val},
+            {'iso_id': iso_id, 'type': key, 'value': val, 'value_json': value_json},
         )
 
     # Then, the isotherm data/model will be uploaded into the data table
@@ -891,8 +997,19 @@ def isotherm_to_db(
         )
         # Update or insert other fields:
         for key in isotherm.other_keys:
-            dtype = find_SQL_python_type(isotherm.other_data(key)[0])
-            data = json.dumps(isotherm.other_data(key).tolist())
+            column = isotherm.other_data(key)
+            values = column.tolist()
+            values = [value.item() if isinstance(value, numpy.generic) else value for value in values]
+            representative = next((value for value in values if value is not None), None)
+            if representative is None:
+                raise ParsingError(f"Cannot determine the type of empty or all-None supplementary column '{key}'.")
+            try:
+                dtype = find_SQL_python_type(representative)
+                data = json.dumps(values)
+            except (ParsingError, TypeError, ValueError, OverflowError) as err:
+                raise ParsingError(f"Cannot serialize supplementary column '{key}': {err}") from err
+            if isinstance(column, numpy.ndarray) and column.dtype.kind in 'biuf':
+                dtype = f'numpy:{column.dtype.str}'
             cursor.execute(sql_insert, {'iso_id': iso_id, 'type': key, 'dtype': dtype, 'data': data})
 
     elif isinstance(isotherm, ModelIsotherm):
@@ -917,11 +1034,9 @@ def isotherms_from_db(
     Parameters
     ----------
     criteria : dict, None
-        Dictionary of isotherm parameters on which to filter database from
-        base parameters ('material', 'adsorbate', 'temperature', 'type').
-        For example {'material': 'm1', 'temperature': '77'}. Parameters
-        must exist for the filtering to take place otherwise all
-        results are returned.
+        Equality filters for the isotherms table. Supported keys are 'id',
+        'iso_type', 'material', 'adsorbate', and 'temperature'. For example,
+        {'material': 'm1', 'temperature': 77}. Unknown keys raise ParsingError.
     db_path : str, None
         Path to the database. If none is specified, internal database is used.
     verbose : bool
@@ -935,20 +1050,27 @@ def isotherms_from_db(
     cursor = kwargs['cursor']
 
     # Default value
-    criteria = criteria if criteria else {}
+    criteria = dict(criteria) if criteria else {}
+    allowed_criteria = {'id', 'iso_type', *BaseIsotherm._required_params}
+    for key in criteria:
+        if key not in allowed_criteria:
+            raise ParsingError(f"Invalid isotherm filter {key!r}. Supported filters: {', '.join(sorted(allowed_criteria))}.")
+    if 'id' in criteria:
+        criteria['id'] = _resolve_isotherm_id(cursor, criteria['id'])
 
     # Get isotherm info from database
     cursor.execute(build_select(table='isotherms', to_select="*", where=criteria.keys()), criteria)
 
     isotherms = []
     alldata = cursor.fetchall()
+    has_value_json = _has_isotherm_value_json(cursor)
 
     for rows in grouped(alldata, 100):  # we are taking 100 isotherms at a time
         ids = tuple(row['id'] for row in rows)
 
         # Get isotherm properties from database
         cursor.execute(
-            f"""SELECT iso_id, type, value FROM "isotherm_properties"
+            f"""SELECT iso_id, type, value{', value_json' if has_value_json else ''} FROM "isotherm_properties"
                 WHERE iso_id IN ({','.join('?' * len(ids))});""",
             ids,
         )
@@ -965,14 +1087,34 @@ def isotherms_from_db(
         for row in rows:
             # Generate the isotherm parameters dictionary
             iso_params = dict(zip(row.keys(), row))
-            iso_params.update({prop[1]: check_SQL_bool(prop[2]) for prop in isotherm_props if prop["iso_id"] == row['id']})
+            iso_params.update({
+                prop['type']: json.loads(prop['value_json']) if has_value_json and prop['value_json'] is not None
+                else check_SQL_bool(prop['value'])
+                for prop in isotherm_props if prop['iso_id'] == row['id']
+            })
             iso_params.pop('id')
+            iso_params.pop('iso_type')
+            material = iso_params.pop('_material', None)
+            if material is not None:
+                snapshot = json.loads(material)
+                iso_params['material'] = Material(snapshot.pop('name'))
+                iso_params['material'].properties = snapshot
 
             # Generate the isotherm data/model
             if row['iso_type'] == 'pointisotherm':
                 iso_data = pandas.DataFrame(
                     {data["type"]: json.loads(data["data"]) for data in isotherm_data if data["iso_id"] == row['id']}
                 )
+                for data in isotherm_data:
+                    if data['iso_id'] != row['id'] or not data['dtype'].startswith('numpy:'):
+                        continue
+                    try:
+                        dtype = numpy.dtype(data['dtype'][len('numpy:'):])
+                        if dtype.kind not in 'biuf':
+                            raise ValueError(f"Unsupported NumPy dtype {dtype}")
+                        iso_data[data['type']] = iso_data[data['type']].astype(dtype)
+                    except (TypeError, ValueError, OverflowError) as err:
+                        raise ParsingError(f"Cannot restore supplementary column '{data['type']}': {err}") from err
 
                 # build isotherm object
                 isotherms.append(PointIsotherm(isotherm_data=iso_data, pressure_key="pressure", loading_key="loading", **iso_params))
@@ -1017,6 +1159,7 @@ def isotherm_delete_db(
         iso_id = iso_id.iso_id
 
     cursor = kwargs['cursor']
+    iso_id = _resolve_isotherm_id(cursor, iso_id)
 
     # Check if isotherm exists
     ids = cursor.execute(build_select(table='isotherms', to_select=['id'], where=['id']), {'id': iso_id}).fetchone()
@@ -1029,6 +1172,11 @@ def isotherm_delete_db(
 
     # Delete properties from isotherm_properties table
     cursor.execute(build_delete(table='isotherm_properties', where=['iso_id']), {'iso_id': iso_id})
+
+    if cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'isotherm_id_aliases'"
+    ).fetchone():
+        cursor.execute('DELETE FROM isotherm_id_aliases WHERE iso_id = ?', (iso_id,))
 
     # Delete isotherm in isotherms table
     cursor.execute(build_delete(table='isotherms', where=['id']), {'id': iso_id})
@@ -1123,7 +1271,7 @@ def isotherm_type_delete_db(
 
     Parameters
     ----------
-    data_type : str
+    iso_type : str
         The type to delete.
     db_path : str, None
         Path to the database. If none is specified, internal database is used.

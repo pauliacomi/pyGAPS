@@ -3,8 +3,6 @@
 # Pragmas relating to adsorbates
 
 PRAGMA_ADSORBATES = """
-    DROP TABLE IF EXISTS "adsorbates";
-
     CREATE TABLE "adsorbates" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `name`          TEXT        NOT NULL UNIQUE
@@ -12,8 +10,6 @@ PRAGMA_ADSORBATES = """
 """
 
 PRAGMA_ADSORBATE_PROPERTIES = """
-    DROP TABLE IF EXISTS "adsorbate_properties";
-
     CREATE TABLE `adsorbate_properties` (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `ads_id`        INTEGER     NOT NULL,
@@ -26,8 +22,6 @@ PRAGMA_ADSORBATE_PROPERTIES = """
 """
 
 PRAGMA_ADSORBATE_PROPERTIES_TYPE = """
-    DROP TABLE IF EXISTS "adsorbate_properties_type";
-
     CREATE TABLE `adsorbate_properties_type` (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `type`          TEXT        NOT NULL UNIQUE,
@@ -39,8 +33,6 @@ PRAGMA_ADSORBATE_PROPERTIES_TYPE = """
 # Pragmas relating to materials
 
 PRAGMA_MATERIALS = """
-    DROP TABLE IF EXISTS "materials";
-
     CREATE TABLE "materials" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `name`          TEXT        NOT NULL UNIQUE
@@ -48,8 +40,6 @@ PRAGMA_MATERIALS = """
 """
 
 PRAGMA_MATERIAL_PROPERTIES = """
-    DROP TABLE IF EXISTS "material_properties";
-
     CREATE TABLE "material_properties" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `mat_id`        INTEGER     NOT NULL,
@@ -62,8 +52,6 @@ PRAGMA_MATERIAL_PROPERTIES = """
 """
 
 PRAGMA_MATERIAL_PROPERTY_TYPE = """
-    DROP TABLE IF EXISTS "material_properties_type";
-
     CREATE TABLE "material_properties_type" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `type`          TEXT        NOT NULL UNIQUE,
@@ -75,8 +63,6 @@ PRAGMA_MATERIAL_PROPERTY_TYPE = """
 # Pragmas relating to isotherms
 
 PRAGMA_ISOTHERMS = """
-    DROP TABLE IF EXISTS "isotherms";
-
     CREATE TABLE "isotherms" (
         `id`              TEXT      NOT NULL PRIMARY KEY UNIQUE,
         `iso_type`        TEXT      NOT NULL,
@@ -91,8 +77,6 @@ PRAGMA_ISOTHERMS = """
 """
 
 PRAGMA_ISOTHERM_TYPE = """
-    DROP TABLE IF EXISTS "isotherm_type";
-
     CREATE TABLE "isotherm_type" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
         `type`          TEXT        NOT NULL UNIQUE,
@@ -101,24 +85,21 @@ PRAGMA_ISOTHERM_TYPE = """
 """
 
 PRAGMA_ISOTHERM_PROPERTIES = """
-    DROP TABLE IF EXISTS "isotherm_properties";
-
     CREATE TABLE "isotherm_properties" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-        `iso_id`        INTEGER     NOT NULL,
+        `iso_id`        TEXT        NOT NULL,
         `type`          TEXT        NOT NULL,
         `value`         REAL        NOT NULL,
+        `value_json`    TEXT,
 
         FOREIGN KEY(`iso_id`)       REFERENCES `isotherms`(`id`)
     );
 """
 
 PRAGMA_ISOTHERM_DATA = """
-    DROP TABLE IF EXISTS "isotherm_data";
-
     CREATE TABLE "isotherm_data" (
         `id`            INTEGER     NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-        `iso_id`        INTEGER     NOT NULL,
+        `iso_id`        TEXT        NOT NULL,
         `type`          TEXT        NOT NULL,
         `dtype`         TEXT        NOT NULL,
         `data`          BLOB        NOT NULL,
@@ -140,4 +121,6 @@ PRAGMAS = [
     PRAGMA_ISOTHERMS,
     PRAGMA_ISOTHERM_PROPERTIES,
     PRAGMA_ISOTHERM_DATA,
+    'CREATE INDEX idx_isotherm_properties_iso_id ON isotherm_properties(iso_id)',
+    'CREATE INDEX idx_isotherm_data_iso_id ON isotherm_data(iso_id)',
 ]
