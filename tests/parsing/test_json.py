@@ -18,6 +18,49 @@ from .conftest import DATA_JSON_NIST
 class TestJson:
     """All testing of JSON interface"""
 
+    @pytest.mark.parametrize('definition', [None, 'absolute', 'excess', 'net'])
+    @pytest.mark.parametrize('kind', ['point', 'model'])
+    @pytest.mark.parametrize('format_name', ['json', 'csv', 'aif', 'xl'])
+    def test_loading_definition_round_trip(self, tmp_path, definition, kind, format_name):
+        point = pygaps.PointIsotherm(
+            pressure=[1, 2, 3], loading=[1, 2, 3], branch='ads',
+            material='M', adsorbate='nitrogen', temperature=77, loading_definition=definition,
+        )
+        original = point if kind == 'point' else pygaps.ModelIsotherm.from_pointisotherm(point, model='Henry')
+        writer = getattr(pgp, f'isotherm_to_{format_name}')
+        reader = getattr(pgp, f'isotherm_from_{format_name}')
+        if format_name == 'xl':
+            path = tmp_path / 'isotherm.xlsx'
+            writer(original, path)
+            restored = reader(path)
+        else:
+            serialized = writer(original)
+            restored = reader(serialized)
+            if format_name == 'aif' and definition is not None:
+                assert '_exptl_isotherm_type' in serialized
+        assert restored.loading_definition == definition
+        if format_name in ('json', 'csv'):
+            assert restored.iso_id == original.iso_id
+
+    @pytest.mark.parametrize('format_name', ['json', 'csv', 'aif', 'xl'])
+    @pytest.mark.parametrize('definition', [None, 'absolute'])
+    def test_serialized_model_loading_definition_cannot_be_overridden(self, tmp_path, format_name, definition):
+        point = pygaps.PointIsotherm(
+            pressure=[1, 2, 3], loading=[1, 2, 3], branch='ads',
+            material='M', adsorbate='nitrogen', temperature=77, loading_definition=definition,
+        )
+        model = pygaps.ModelIsotherm.from_pointisotherm(point, model='Henry')
+        writer = getattr(pgp, f'isotherm_to_{format_name}')
+        reader = getattr(pgp, f'isotherm_from_{format_name}')
+        if format_name == 'xl':
+            source = tmp_path / 'isotherm.xlsx'
+            writer(model, source)
+        else:
+            source = writer(model)
+        assert reader(source, loading_definition=definition).loading_definition == definition
+        with pytest.raises(ParameterError, match='cannot be changed'):
+            reader(source, loading_definition='excess')
+
     def test_json_isotherm(self, basic_isotherm):
         """Test the parsing of an isotherm to json."""
         test_isotherm_json = pgp.isotherm_to_json(basic_isotherm)

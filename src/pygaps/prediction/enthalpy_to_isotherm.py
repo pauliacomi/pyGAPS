@@ -179,6 +179,7 @@ def predict_isotherm_from_enthalpy_clapeyron(
         pressure_unit='Pa',
         loading_basis='molar',
         loading_unit='mol',
+        loading_definition=isotherm_local.loading_definition,
         material_basis='mass',
         material_unit='kg',
         temperature_unit='K',

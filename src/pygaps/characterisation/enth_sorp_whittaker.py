@@ -250,6 +250,7 @@ def copy_convert_isotherm(isotherm: PointIsotherm):
         pressure_unit='Pa',
         loading_basis=isotherm.units['loading_basis'],
         loading_unit=isotherm.units['loading_unit'],
+        loading_definition=isotherm.loading_definition,
         material_basis=isotherm.units['material_basis'],
         material_unit='g',
     )

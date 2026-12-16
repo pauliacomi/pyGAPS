@@ -500,6 +500,8 @@ def isotherm_from_xl(path, **isotherm_parameters):
         raw_dict['material'] = material
 
     # Update dictionary with any user parameters
+    if isotype == 2:
+        ModelIsotherm._validate_loading_definition_override(raw_dict, isotherm_parameters)
     raw_dict.update(isotherm_parameters)
 
     if isotype == 1:

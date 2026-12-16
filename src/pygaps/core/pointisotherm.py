@@ -75,6 +75,8 @@ class PointIsotherm(BaseIsotherm):
         'volume_liquid', 'molar', 'mass', or a fraction/percent basis.
     loading_unit : str, optional
         Unit in which the loading basis is expressed.
+    loading_definition : {'absolute', 'excess', 'net', None}, optional
+        Definition of the active loading column. None means unknown.
     material_basis : str, optional
         Whether the underlying material is in terms of 'per volume'
         'per molar amount' or 'per mass' of material.

@@ -11,6 +11,7 @@ import json
 import pandas
 
 from pygaps import logger
+from pygaps.core.baseisotherm import _LOADING_DEFINITIONS
 from pygaps.core.baseisotherm import BaseIsotherm
 from pygaps.core.material import Material
 from pygaps.core.modelisotherm import ModelIsotherm
@@ -161,6 +162,8 @@ def isotherm_from_json(
             isotherm_parameters['material'] = Material(material)
 
     # Update dictionary with any user parameters
+    if raw_dict.get('isotherm_model'):
+        ModelIsotherm._validate_loading_definition_override(raw_dict, isotherm_parameters)
     raw_dict.update(isotherm_parameters)
 
     data = raw_dict.pop("isotherm_data", None)
@@ -259,6 +262,10 @@ def _from_json_nist(raw_dict):
     # Add all the rest of the parameters
     nist_dict['iso_type'] = raw_dict.pop('category')  # exp/sim/mod/qua
     nist_dict['iso_ref'] = raw_dict.pop('isotherm_type')  # excess/absolute
+    if isinstance(nist_dict['iso_ref'], str):
+        definition = nist_dict['iso_ref'].strip().lower()
+        if definition in _LOADING_DEFINITIONS:
+            nist_dict['loading_definition'] = definition
     nist_dict.update(raw_dict)
 
     nist_dict.update(

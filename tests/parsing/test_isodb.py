@@ -49,6 +49,7 @@ class TestISODB:
         assert isotherm.properties['DOI'] == nist_data['DOI']
         assert isotherm.properties['iso_type'] == nist_data['category']
         assert isotherm.properties['iso_ref'] == nist_data['isotherm_type']
+        assert isotherm.loading_definition == nist_data['isotherm_type']
         assert len(isotherm.data_raw) == len(nist_data['isotherm_data'])
         numpy.testing.assert_allclose(
             isotherm.pressure(),
@@ -62,6 +63,21 @@ class TestISODB:
             rtol=0,
             atol=0,
         )
+
+    @pytest.mark.parametrize(
+        'source, expected',
+        [('absolute', 'absolute'), ('excess', 'excess'), ('net', 'net'), ('not specified', None)],
+    )
+    def test_nist_loading_definition(self, nist_data, source, expected):
+        nist_data['isotherm_type'] = source
+        isotherm = pygaps.parsing.isotherm_from_json(json.dumps(nist_data), fmt='NIST')
+        assert isotherm.loading_definition == expected
+        assert isotherm.properties['iso_ref'] == source
+
+    def test_nist_commercial_import_maps_loading_definition(self):
+        path = PARSING_PATH / 'nist' / 'nist_iso.json'
+        isotherm = pygaps.parsing.isotherm_from_commercial(path, manufacturer='nist', fmt='json')
+        assert isotherm.loading_definition == 'excess'
 
     @pytest.mark.parametrize(
         'error, warning',

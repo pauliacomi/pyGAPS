@@ -17,6 +17,11 @@ loading = np.linspace(0.1, 20, 100)
 
 @pytest.mark.characterisation
 class TestWhittakerEnthalpy:
+    def test_copy_preserves_loading_definition(self, basic_pointisotherm):
+        basic_pointisotherm.loading_definition = 'excess'
+        converted = we.copy_convert_isotherm(basic_pointisotherm)
+        assert converted.loading_definition == 'excess'
+
     @pytest.mark.parametrize('residual_mode', ['absolute', 'relative', 'log'])
     def test_whittaker_uncertainty_loading_units(self, residual_mode, data_whittaker_path):
         results = []

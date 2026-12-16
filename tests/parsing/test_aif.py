@@ -119,6 +119,40 @@ def _strip_serialized_aif_fields(data_dict):
 class TestAIF:
     """Test AIF-related functionality."""
 
+    @pytest.mark.parametrize('definition', ['absolute', 'excess', 'net'])
+    def test_standard_loading_definition(self, definition):
+        source = _foreign_aif().replace('_exptl_method volumetric', f'_exptl_method volumetric\n_exptl_isotherm_type {definition}')
+        isotherm = pgp.isotherm_from_aif(source)
+        assert isotherm.loading_definition == definition
+        assert cif.as_string(cif.read_string(pgp.isotherm_to_aif(isotherm)).sole_block().find_value('_exptl_isotherm_type')) == definition
+
+    def test_auxiliary_loading_does_not_determine_primary_definition(self):
+        source = _foreign_aif().replace('_adsorp_amount\n1 2', '_adsorp_amount\n_adsorp_amount_excess\n1 2 3')
+        isotherm = pgp.isotherm_from_aif(source)
+        assert isotherm.loading_definition is None
+        assert 'loading_excess' in isotherm.other_keys
+
+    def test_conflicting_loading_definitions_are_rejected(self, basic_pointisotherm):
+        basic_pointisotherm.loading_definition = 'absolute'
+        basic_pointisotherm.properties['isotherm_type'] = 'excess'
+        with pytest.raises(ParsingError, match='conflicts with loading_definition'):
+            pgp.isotherm_to_aif(basic_pointisotherm)
+
+        source = _foreign_aif().replace(
+            '_exptl_method volumetric',
+            '_exptl_method volumetric\n_exptl_isotherm_type excess\n_pygaps_loading_definition absolute',
+        )
+        with pytest.raises(ParsingError, match='conflicts with loading_definition'):
+            pgp.isotherm_from_aif(source)
+
+        source = _foreign_aif().replace(
+            '_exptl_method volumetric',
+            '_exptl_method volumetric\n_exptl_isotherm_type excess\n'
+            """_pygaps_reserved_properties '{"__pygaps_reserved_properties_v1__":{"loading_definition":"absolute"}}'""",
+        )
+        with pytest.raises(ParsingError, match='conflicts with loading_definition'):
+            pgp.isotherm_from_aif(source)
+
     # Core round trips and file handling
 
     @pytest.mark.parametrize('fixture', ['basic_isotherm', 'basic_pointisotherm', 'basic_modelisotherm'])

@@ -300,6 +300,8 @@ def isotherm_from_csv(str_or_path, separator=',', **isotherm_parameters):
         raw_dict['material'] = material
 
     # Update dictionary with any user parameters
+    if line.startswith('model'):
+        ModelIsotherm._validate_loading_definition_override(raw_dict, isotherm_parameters)
     raw_dict.update(isotherm_parameters)
 
     # Now read specific type of isotherm (Point, Model, Base)

@@ -81,6 +81,8 @@ class ModelIsotherm(BaseIsotherm):
         'volume_liquid', 'molar', 'mass', or a fraction/percent basis.
     loading_unit : str, optional
         Unit in which the loading basis is expressed.
+    loading_definition : {'absolute', 'excess', 'net', None}, optional
+        Definition of the model's loading. It cannot be changed after construction.
     material_basis : str, optional
         Whether the underlying material is in terms of 'per volume'
         'per molar amount' or 'per mass' of material.
@@ -694,6 +696,23 @@ class ModelIsotherm(BaseIsotherm):
         from pygaps.graphing.isotherm_graphs import plot_iso
 
         return plot_iso(self, **plot_dict)
+
+    ##########################################################
+    #   Getters/Setters
+
+    @BaseIsotherm.loading_definition.setter
+    def loading_definition(self, value: str | None):
+        """Set the model loading definition only during construction."""
+        self._validate_loading_definition(value)
+        if hasattr(self, '_loading_definition') and value != self._loading_definition:
+            raise ParameterError('The loading_definition of a ModelIsotherm cannot be changed.')
+        self._loading_definition = value
+
+    @staticmethod
+    def _validate_loading_definition_override(metadata: dict, overrides: dict):
+        """Prevent reinterpreting a serialized model through parser overrides."""
+        if 'loading_definition' in overrides and overrides['loading_definition'] != metadata.get('loading_definition'):
+            raise ParameterError('The loading_definition of a serialized ModelIsotherm cannot be changed.')
 
     ##########################################################
     #   Methods

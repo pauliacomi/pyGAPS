@@ -97,8 +97,8 @@ def enthalpy_sorption_clapeyron(
 
     TODO The caller must ensure that all loadings have the same adsorption
     definition (absolute, excess, or net) and compatible sample states.
-    pyGAPS does not yet provide a canonical loading-definition flag or
-    conversion mechanism, so these conditions are not checked here.
+    The ``loading_definition`` flag and sample states are not checked by this
+    calculator.
 
     See Also
     --------

@@ -129,6 +129,11 @@ material). Options are:
   the ``loading_basis`` it can be a mass, volume or molar unit. By default, the
   loading is read in *mmol*.
 
+- ``loading_definition`` records whether the active loading is ``'absolute'``,
+  ``'excess'`` or ``'net'``. It defaults to ``None`` (unknown), independently
+  of the loading units and basis. A model isotherm's definition is fixed
+  at construction.
+
 - ``material_basis`` specifies if the quantity of material is defined in terms
   of moles, volume or mass. If not passed, it is assumed to be on a mass basis.
 
@@ -162,6 +167,7 @@ created. A more complex instantiation is given below, with explanations.
         pressure_unit='bar',            # with units of bar
         loading_basis='molar',          # Working on a loading molar basis
         loading_unit='mmol',            # with units of mmol
+        loading_definition='excess',    # Definition of this loading
         material_basis='mass',          # Working on a per mass material basis
         material_unit='g',              # with units of g
 

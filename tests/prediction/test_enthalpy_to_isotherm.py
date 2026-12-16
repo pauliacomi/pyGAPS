@@ -26,6 +26,7 @@ def test_prediction_dictionary_units_and_branch(enthalpy_key, loading_units):
         pressure_unit='bar',
         loading_basis='molar',
         loading_unit='mol',
+        loading_definition='excess',
         material_basis='mass',
         material_unit='g',
     )
@@ -44,6 +45,7 @@ def test_prediction_dictionary_units_and_branch(enthalpy_key, loading_units):
     np.testing.assert_allclose(predicted.pressure(), [1e5, 2e5])
     np.testing.assert_allclose(predicted.loading(), [1500, 2500])
     assert predicted.has_branch('des')
+    assert predicted.loading_definition == 'excess'
     np.testing.assert_allclose(isotherm.loading(branch='des'), [2.5, 1.5])
     grid = eti.predict_isosurface_from_enthalpy_clapeyron(
         isotherm,

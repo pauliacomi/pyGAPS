@@ -23,6 +23,8 @@ SHORTHANDS = {
     'a': "adsorbate",
 }
 
+_LOADING_DEFINITIONS = ('absolute', 'excess', 'net')
+
 
 class BaseIsotherm:
     """
@@ -58,6 +60,9 @@ class BaseIsotherm:
         'volume_liquid', 'molar', 'mass', or a fraction/percent basis.
     loading_unit : str, optional
         Unit in which the loading basis is expressed.
+    loading_definition : {'absolute', 'excess', 'net', None}, optional
+        Definition of the active loading. None means unknown. This is metadata;
+        assigning it does not convert the loading data.
     material_basis : str, optional
         Whether the underlying material is in terms of 'per volume'
         'per molar amount' or 'per mass' of material.
@@ -154,6 +159,7 @@ class BaseIsotherm:
         self.loading_basis = properties.pop('loading_basis')
         self.loading_unit = properties.pop('loading_unit')
         self.temperature_unit = properties.pop('temperature_unit')
+        self.loading_definition = properties.pop('loading_definition', None)
 
         # Check basis / mode
         if self.pressure_mode not in _PRESSURE_MODE:
@@ -259,6 +265,21 @@ class BaseIsotherm:
         self._temperature = float(value)
 
     @property
+    def loading_definition(self) -> str | None:
+        """Return the definition of the active loading, or None if unknown."""
+        return self._loading_definition
+
+    @loading_definition.setter
+    def loading_definition(self, value: str | None):
+        self._validate_loading_definition(value)
+        self._loading_definition = value
+
+    @staticmethod
+    def _validate_loading_definition(value):
+        if value is not None and (not isinstance(value, str) or value not in _LOADING_DEFINITIONS):
+            raise ParameterError("loading_definition must be 'absolute', 'excess', 'net', or None.")
+
+    @property
     def units(self) -> dict:
         """Return a dictionary of all isotherm units."""
         return {unit: getattr(self, unit) for unit in self._unit_params}
@@ -291,6 +312,8 @@ class BaseIsotherm:
         string += f"Material: {str(self.material)}\n"
         string += f"Adsorbate: {str(self.adsorbate)}\n"
         string += f"Temperature: {str(self.temperature)}K\n"
+        if self.loading_definition is not None:
+            string += f"Loading definition: {self.loading_definition}\n"
 
         # Units/basis
         string += "Units: \n"
@@ -328,13 +351,19 @@ class BaseIsotherm:
         else:
             parameter_dict['material'] = str(material)
         parameter_dict['temperature'] = parameter_dict.pop('_temperature')
+        loading_definition = parameter_dict.pop('_loading_definition')
+        if loading_definition is not None:
+            parameter_dict['loading_definition'] = loading_definition
 
         # Remove reserved parameters
         for param in self._reserved_params:
             parameter_dict.pop(param, None)
 
         # Add metadata
-        parameter_dict.update(parameter_dict.pop('properties'))
+        properties = parameter_dict.pop('properties')
+        if 'loading_definition' in properties:
+            raise ParameterError("loading_definition is a reserved attribute, not a metadata property.")
+        parameter_dict.update(properties)
 
         return parameter_dict
 

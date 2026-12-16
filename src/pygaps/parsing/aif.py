@@ -136,7 +136,7 @@ def isotherm_from_aif(str_or_path: str, version: Optional[str] = None, **isother
     -----
     Standard AIF units take precedence over pyGAPS unit hints. A relative
     pressure hint restores point pressures using the adsorbate and temperature;
-    pass ``_parse_units=True`` to retain the absolute AIF values. Restoring
+    pass ``_parse_units=True`` to keep absolute AIF values. Restoring
     relative pressure fails if the conversion is unavailable or if absolute
     saturation-pressure or fugacity columns are present.
     Model imports reject missing model fields or parameters and unit overrides

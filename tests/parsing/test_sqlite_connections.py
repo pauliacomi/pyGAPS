@@ -710,6 +710,21 @@ def test_point_identity_migration_failure_preserves_caller_transaction(legacy_ch
 
 
 @pytest.mark.parsing
+@pytest.mark.parametrize('kind', ['point', 'model'])
+def test_loading_definition_round_trip_database(database_copies, kind):
+    _, external = database_copies
+    point = pygaps.PointIsotherm(
+        pressure=[1, 2, 3], loading=[1, 2, 3], material='definition-material',
+        adsorbate='nitrogen', temperature=77, branch='ads', loading_definition='excess',
+    )
+    original = point if kind == 'point' else pygaps.ModelIsotherm.from_pointisotherm(point, model='Henry')
+    pgsql.isotherm_to_db(original, db_path=external, verbose=False)
+    restored, = pgsql.isotherms_from_db(criteria={'id': original.iso_id}, db_path=external, verbose=False)
+    assert restored.loading_definition == 'excess'
+    assert restored.iso_id == original.iso_id
+
+
+@pytest.mark.parsing
 @pytest.mark.parametrize(
     'pressure_mode, pressure',
     [('relative', [0.2, 0.65]), ('relative%', [20.0, 65.0])],

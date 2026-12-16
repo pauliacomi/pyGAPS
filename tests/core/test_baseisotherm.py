@@ -16,6 +16,58 @@ from pygaps.core.baseisotherm import BaseIsotherm
 class TestBaseIsotherm:
     """Test the basic isotherm object."""
 
+    @pytest.mark.parametrize('definition', [None, 'absolute', 'excess', 'net'])
+    def test_loading_definition(self, definition):
+        iso = BaseIsotherm(material='M', adsorbate='nitrogen', temperature=77, loading_definition=definition)
+        assert iso.loading_definition == definition
+        assert iso.to_dict().get('loading_definition') == definition
+        assert '_loading_definition' not in iso.to_dict()
+
+    @pytest.mark.parametrize('definition', ['unknown', 'Absolute', '', 1, []])
+    def test_invalid_loading_definition(self, definition):
+        with pytest.raises(pgEx.ParameterError, match='loading_definition'):
+            BaseIsotherm(material='M', adsorbate='nitrogen', temperature=77, loading_definition=definition)
+
+    def test_loading_definition_changes_metadata_not_point_data(self, basic_pointisotherm):
+        iso = basic_pointisotherm
+        original_data = iso.data_raw.copy(deep=True)
+        original_id = iso.iso_id
+        assert iso.loading_definition is None
+        assert 'loading_definition' not in iso.to_dict()
+        iso.loading_definition = 'excess'
+        assert iso.iso_id != original_id
+        assert iso.data_raw.equals(original_data)
+        iso.loading_definition = None
+        assert iso.iso_id == original_id
+        with pytest.raises(pgEx.ParameterError, match='loading_definition'):
+            iso.loading_definition = 'other'
+        assert iso.loading_definition is None
+
+    def test_loading_definition_cannot_be_shadowed_by_properties(self):
+        point = pygaps.PointIsotherm(
+            pressure=[1, 2, 3], loading=[1, 2, 3], branch='ads',
+            material='M', adsorbate='nitrogen', temperature=77, loading_definition='absolute',
+        )
+        model = pygaps.ModelIsotherm.from_pointisotherm(point, model='Henry')
+        model.properties['loading_definition'] = 'excess'
+        with pytest.raises(pgEx.ParameterError, match='reserved attribute'):
+            model.to_dict()
+        assert model.loading_definition == 'absolute'
+
+    @pytest.mark.parametrize('definition', [None, 'absolute', 'excess', 'net'])
+    def test_loading_definition_inherited_and_immutable_on_model(self, definition):
+        point = pygaps.PointIsotherm(
+            pressure=[1, 2, 3], loading=[1, 2, 3], branch='ads',
+            material='M', adsorbate='nitrogen', temperature=77, loading_definition=definition,
+        )
+        model = pygaps.ModelIsotherm.from_pointisotherm(point, model='Henry')
+        assert model.loading_definition == definition
+        model.loading_definition = definition
+        with pytest.raises(pgEx.ParameterError, match='cannot be changed'):
+            model.loading_definition = 'excess' if definition != 'excess' else None
+        assert model.loading_definition == definition
+        assert pygaps.PointIsotherm.from_modelisotherm(model).loading_definition == definition
+
     def test_isotherm_create(self):
         """Check isotherm can be created from test data."""
         BaseIsotherm(

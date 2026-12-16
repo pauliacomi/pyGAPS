@@ -90,12 +90,14 @@ _META_WRITE_ALIASES = {
     'experimental_operator': 'exptl_operator',
     'experimental_instrument': 'exptl_instrument',
     'experimental_date': 'exptl_date',
+    'loading_definition': 'isotherm_type',
     # citation-related keys
     'citation_institution': 'citation_institution',
 }
 
 _META_ALIASES = {aif_key: pygaps_key for pygaps_key, aif_key in _META_WRITE_ALIASES.items()}
 _META_ALIASES['adsorptive_molecular_weight'] = 'adsorbate_molar_mass'
+_META_ALIASES['exptl_isotherm_type'] = 'loading_definition'
 
 _MATERIAL_NAMED_PROPERTIES = (
     'activation_temperature',
@@ -158,11 +160,6 @@ _NUMERIC_LOOP_COLUMNS = (
         'selectivity'
     }
 )
-
-# Parser metadata keys that carry no isotherm information.
-_META_DROP = {
-    'isotherm_type',
-}
 
 # Parser-derived bases are construction inputs, not separate properties.
 _DERIVED_UNITS = {
@@ -248,6 +245,11 @@ def _isotherm_to_parser(isotherm: BaseIsotherm, version: str):
 
     # Map pyGAPS metadata keys to AIF metadata keys using the defined aliases.
     # Mapped fields override duplicate AFP metadata.
+    if 'loading_definition' in meta:
+        for key in ('isotherm_type', 'exptl_isotherm_type'):
+            value = meta.pop(key, None)
+            if value is not None and value != meta['loading_definition']:
+                raise ParsingError(f"AIF {key} conflicts with loading_definition.")
     for pygaps_key, aif_key in _META_WRITE_ALIASES.items():
         if pygaps_key in meta:
             meta[aif_key] = meta.pop(pygaps_key)
@@ -685,6 +687,11 @@ def _parser_to_isotherm(meta: dict, data: dict, isotherm_parameters: dict, *, ai
         previous = meta_filt.pop(f'audit_previous_creation_{field}', None)
         if previous is not None:
             meta_filt[f'audit_creation_{field}'] = previous
+    if (
+        'loading_definition' in markers['reserved_properties'] and 'loading_definition' in meta_filt
+        and markers['reserved_properties']['loading_definition'] != meta_filt['loading_definition']
+    ):
+        raise ParsingError("The AIF isotherm type conflicts with loading_definition.")
     meta_filt.update(markers['reserved_properties'])
 
     if aif and meta_filt.get('experimental_method') == 'unspecified':
@@ -723,6 +730,8 @@ def _parser_to_isotherm(meta: dict, data: dict, isotherm_parameters: dict, *, ai
     # Apply the remaining caller arguments after interpreting the file's units.
     # Material-dictionary overrides are handled separately below.
     if isotherm_parameters:
+        if markers['model']:
+            ModelIsotherm._validate_loading_definition_override(meta_filt, isotherm_parameters)
         meta_filt.update(isotherm_parameters)
         if aif and markers['model']:
             effective_units = model_units.copy()
@@ -857,10 +866,6 @@ def _split_metadata(meta: dict, isotherm_parameters: dict) -> tuple:
         elif lkey.startswith(_PARSER_NAMESPACE):
             _split_namespaced_key(key, value, raw_dict, aliases)
 
-        # Drop parser metadata that does not become an isotherm property.
-        elif lkey in _META_DROP:
-            continue
-
         # Translate known AFP names into pyGAPS names, e.g.
         # adsnt_sample_name becomes material_sample_name for later folding.
         elif lkey in _META_ALIASES:
@@ -869,6 +874,12 @@ def _split_metadata(meta: dict, isotherm_parameters: dict) -> tuple:
         # Preserve any other metadata as a plain property.
         else:
             raw_dict[key] = value
+
+    if (
+        'loading_definition' in aliases and 'loading_definition' in raw_dict
+        and aliases['loading_definition'] != raw_dict['loading_definition']
+    ):
+        raise ParsingError("The AIF isotherm type conflicts with loading_definition.")
 
     # Apply mapped fields last so they win over duplicate plain properties.
     raw_dict.update(aliases)
