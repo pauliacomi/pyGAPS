@@ -1,5 +1,9 @@
 """Test CoolProp interaction."""
 
+import subprocess
+import sys
+import textwrap
+
 import pytest
 
 import pygaps
@@ -9,6 +13,19 @@ import pygaps.utilities.exceptions as pgEx
 @pytest.mark.utilities
 class TestCoolProp:
     """Test CoolProp interaction."""
+
+    def test_lazy_import(self):
+        """Check import order in a fresh interpreter, independent of other tests."""
+        code = textwrap.dedent("""
+            import sys
+            import pygaps
+
+            nitrogen = pygaps.Adsorbate.find("nitrogen")
+            assert "CoolProp" not in sys.modules
+            assert nitrogen.backend.T_critical() > 0
+            assert "CoolProp" in sys.modules
+        """)
+        subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
 
     def test_backend_change(self):
         """Test if backend can change."""
