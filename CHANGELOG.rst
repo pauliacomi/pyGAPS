@@ -15,6 +15,7 @@ Changelog
 * Packaging modernised (PEP 639 license metadata, explicit package data),
   ``python -m pygaps.cli`` now works, CI and Read the Docs configuration updated.
 * Fixed various accumulating issues and bugs and deprecations.
+* Corrected the molar mass of five adsorbates.
 
 4.6.0 (2025-03-04)
 ------------------
