@@ -12,6 +12,9 @@ Changelog
   Floats are stored in Excel with 16 significant digits.
 * Minimum versions of dependencies are now declared and tested in CI.
 * Defer importing CoolProp until the first use of the thermodynamic backend.
+* Clausius-Clapeyron enthalpy is now always calculated from absolute pressures in the
+  same unit. Isotherms in relative pressure, or in different pressure units, gave
+  wrong enthalpies.
 * Packaging modernised (PEP 639 license metadata, explicit package data),
   ``python -m pygaps.cli`` now works, CI and Read the Docs configuration updated.
 * Fixed various accumulating issues and bugs and deprecations.
