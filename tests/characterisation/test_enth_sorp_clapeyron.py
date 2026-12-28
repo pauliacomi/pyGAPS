@@ -12,6 +12,7 @@ All pre-calculated data for characterisation can be found in the
 """
 
 import pytest
+from numpy import allclose
 from numpy import average
 from numpy import isclose
 
@@ -64,6 +65,29 @@ class TestEnthalpySorptionClapeyron:
         result_dict = ie.enthalpy_sorption_clapeyron(isotherms)
 
         assert isclose(average(result_dict['isosteric_enthalpy']), 29, 0.5)
+
+    @pytest.mark.parametrize(
+        'conversions',
+        [
+            [{'mode_to': 'relative'}] * 3,
+            [{'mode_to': 'relative%'}] * 3,
+            [{'unit_to': 'bar'}, {'unit_to': 'bar'}, {'unit_to': 'kPa'}],
+        ],
+        ids=['relative', 'relative%', 'mixed units'],
+    )
+    def test_iso_enthalpy_pressure_mode_unit(self, data_isosteric_path, conversions):
+        """The enthalpy should not depend on how the pressure is expressed."""
+        loading = [2, 4, 6]
+        paths = [data_isosteric_path / sample['file'] for sample in DATA_ISOSTERIC.values()]
+
+        isotherms = [pgp.isotherm_from_json(path) for path in paths]
+        expected = ie.enthalpy_sorption_clapeyron(isotherms, loading_points=loading)
+
+        for isotherm, conversion in zip(isotherms, conversions):
+            isotherm.convert_pressure(**conversion)
+        result = ie.enthalpy_sorption_clapeyron(isotherms, loading_points=loading)
+
+        assert allclose(result['isosteric_enthalpy'], expected['isosteric_enthalpy'])
 
     @mpl_cleanup
     def test_iso_enthalpy_output(self, data_isosteric_path):

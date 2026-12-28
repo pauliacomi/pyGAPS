@@ -128,7 +128,8 @@ def enthalpy_sorption_clapeyron(
         loading = numpy.linspace(min_loading, max_loading, 50)
 
     # Get pressure point for each isotherm at loading
-    pressures = numpy.array([iso.pressure_at(loading, **load_args) for iso in isotherms]).T
+    # The Clausius-Clapeyron equation needs absolute pressures, in the same unit
+    pressures = numpy.array([iso.pressure_at(loading, pressure_mode='absolute', pressure_unit='bar', **load_args) for iso in isotherms]).T
 
     (
         iso_enthalpy,
